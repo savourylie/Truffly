@@ -32,7 +32,7 @@ struct SystemCloudFiles: CloudFileAccess {
 /// (the user opened it) is left alone. A failed download holds the other placeholders back for `cooldown`: offline,
 /// nothing else is going to come either, and every file waiting its turn would take the full timeout.
 final class CloudReader: @unchecked Sendable {
-    enum Ready {
+    enum Ready: Sendable {
         case local(ours: Bool)
         case failed(String)
     }
@@ -45,8 +45,14 @@ final class CloudReader: @unchecked Sendable {
 
     private let lock = NSLock()
     private var failedAt: Date?
+    private let eventLock = NSLock()
 
-    // Only the serial preparation queue touches these, or process() after draining its lookahead.
+    private func notify(_ path: String, _ state: String) {
+        eventLock.withLock { report?(path, state) }
+    }
+
+    // During image batches only the eviction queue touches deferred and lastRetry.
+    // Other file kinds and finishPass drain that queue before using them directly.
     private struct Download {
         let path: String
         let info: FileInfo
@@ -71,7 +77,7 @@ final class CloudReader: @unchecked Sendable {
     func materialize(_ path: String, size: Int64) -> Ready {
         guard access.isDataless(path) else { return .local(ours: false) }
         if lock.withLock({ failedAt.map { Date().timeIntervalSince($0) < cooldown } ?? false }) {
-            report?(path, "cooling down")
+            notify(path, "cooling down")
             return .failed("in the cloud: waiting for the network")
         }
         // Timeout under the watchdog's 15 minutes: 60 s plus the file at 256 KB/s, at most 10 minutes.
@@ -79,23 +85,127 @@ final class CloudReader: @unchecked Sendable {
         let started = Date()
         guard access.download(path, timeout: timeout) else {
             lock.withLock { failedAt = Date() }
-            report?(path, "failed")
+            notify(path, "failed")
             let took = Date().timeIntervalSince(started)
             return .failed(took >= timeout - 1 ? "in the cloud: download timed out" : "in the cloud: download failed")
         }
-        lock.withLock { failedAt = nil }
-        report?(path, "downloaded")
+        // A concurrent success must not clear a newer failure's offline cooldown.
+        lock.withLock { if let failure = failedAt, failure <= started { failedAt = nil } }
+        notify(path, "downloaded")
         return .local(ours: true)
+    }
+
+    // One producer, one consumer. The signal publishes the result before the reader decodes it.
+    private final class Ticket: @unchecked Sendable {
+        private let ready = DispatchSemaphore(value: 0)
+        private var result: Ready?
+
+        func publish(_ value: Ready) {
+            result = value
+            ready.signal()
+        }
+
+        func take() -> Ready {
+            ready.wait()
+            return result!
+        }
+    }
+
+    private let downloads: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 4
+        queue.qualityOfService = .utility
+        return queue
+    }()
+    private let evictions = DispatchQueue(label: "DigUp.evict", qos: .utility)
+
+    // Include queued downloads, decoded files awaiting eviction and failed evictions.
+    // A file larger than the prefetch budget runs alone, up to the crawl's per-file cap.
+    private var reserved: [String: Int64] = [:]
+
+    private func reserve(_ file: FileRecord, maxFiles: Int, maxBytes: Int64) -> Bool {
+        lock.withLock {
+            guard reserved[file.path] == nil, reserved.count < maxFiles,
+                  reserved.isEmpty || file.size <= maxBytes - reserved.values.reduce(0, +) else { return false }
+            reserved[file.path] = file.size
+            return true
+        }
+    }
+
+    private func release(_ path: String) {
+        lock.withLock { reserved[path] = nil }
+    }
+
+    func drainImages() {
+        evictions.sync {}
+    }
+
+    /// Decode in model order while later downloads and earlier evictions run in parallel.
+    /// Return the decoded batch to the model without waiting for eviction. Only stall for
+    /// space when there is no ready work left to consume.
+    func readImages(_ files: [FileRecord], maxFiles: Int = 8, maxBytes: Int64 = 256 << 20,
+                    consume: (Int, Ready) throws -> Void) throws {
+        var next = 0
+        while next < files.count {
+            let start = next
+            var tickets: [Ticket?] = []
+            while next < files.count {
+                let file = files[next]
+                if !access.isDataless(file.path) {
+                    tickets.append(nil)
+                } else {
+                    if !reserve(file, maxFiles: maxFiles, maxBytes: maxBytes) {
+                        if next > start { break }
+                        evictions.sync { retryEvictions() }
+                        guard reserve(file, maxFiles: maxFiles, maxBytes: maxBytes) else {
+                            // Busy files still occupy the budget. A later sync can retry.
+                            try consume(next, .failed("in the cloud: waiting for free download space"))
+                            next += 1
+                            break
+                        }
+                    }
+                    let ticket = Ticket()
+                    tickets.append(ticket)
+                    downloads.addOperation { [self] in
+                        ticket.publish(materialize(file.path, size: file.size))
+                    }
+                }
+                next += 1
+            }
+
+            var failure: Error?
+            for (offset, ticket) in tickets.enumerated() {
+                let index = start + offset
+                let path = files[index].path
+                let result = ticket?.take() ?? .local(ours: false)
+                // Even on a decoder error every started request must be paired with cleanup.
+                if failure == nil {
+                    do { try consume(index, result) } catch { failure = error }
+                }
+                guard ticket != nil else { continue }
+                guard case .local(ours: true) = result, let info = FileSystem.info(of: path) else {
+                    release(path)
+                    continue
+                }
+                let file = Download(path: path, info: info)
+                evictions.async { [self] in
+                    if file.unchanged && !access.isDataless(path) { evict(path) }
+                    if deferred[path] == nil { release(path) }
+                }
+            }
+            if let failure { throw failure }
+        }
+        evictions.async { [self] in retryEvictions() }
     }
 
     func evict(_ path: String) {
         if access.evict(path) {
-            report?(path, "evicted")
+            notify(path, "evicted")
         } else if let info = FileSystem.info(of: path) {
             deferred[path] = Download(path: path, info: info)
-            report?(path, "evict deferred")
+            notify(path, "evict deferred")
         } else {
-            report?(path, "evict failed")
+            notify(path, "evict failed")
         }
     }
 
@@ -117,14 +227,17 @@ final class CloudReader: @unchecked Sendable {
         for (path, file) in deferred {
             if !file.unchanged || access.isDataless(path) {
                 deferred[path] = nil
+                release(path)
             } else if access.evict(path) {
                 deferred[path] = nil
-                report?(path, "evicted")
+                release(path)
+                notify(path, "evicted")
             }
         }
     }
 
     func finishPass() {
+        drainImages()
         releaseHeld()
         // Give other readers time to close, even for a single-file pass. Never carry ownership
         // into another pass where the user may have explicitly requested a local copy.
@@ -132,8 +245,9 @@ final class CloudReader: @unchecked Sendable {
             Thread.sleep(forTimeInterval: delay)
             retryEvictions(force: true)
         }
-        for path in deferred.keys { report?(path, "evict failed") }
+        for path in deferred.keys { notify(path, "evict failed") }
         deferred.removeAll()
+        lock.withLock { reserved.removeAll() }
     }
 }
 
@@ -552,8 +666,10 @@ public final class Indexer {
 
     static func prepare(_ job: Job, options: IndexOptions, into folder: URL, cloud: CloudReader? = nil) -> Prepared {
         let batch = job.files
+        let images = batch[0].kind == .image || batch[0].kind == .screenshot
+        if !images { cloud?.drainImages() }
         cloud?.releaseHeld(unless: job.step == nil ? nil : batch[0].path)
-        defer { cloud?.retryEvictions() }
+        defer { if !images { cloud?.retryEvictions() } }
         var prepared = Prepared(batch: batch, step: job.step, folder: folder)
         let url = URL(fileURLWithPath: batch[0].path)
         startReading(batch[0].path)   // a download that doesn't come counts too
@@ -564,14 +680,13 @@ public final class Indexer {
             case .image, .screenshot:
                 let screenshot = batch[0].kind == .screenshot
                 var ready: [ReadyImage] = []
-                for (slot, file) in batch.enumerated() {
+                func decode(_ slot: Int, _ result: CloudReader.Ready) throws {
+                    let file = batch[slot]
                     let url = URL(fileURLWithPath: file.path)
-                    let cloudRead = materialize(file, cloud: cloud)
-                    if let failure = cloudRead.failure {
-                        prepared.outcomes[slot] = failure
-                        continue
+                    if case .failed(let detail) = result {
+                        prepared.outcomes[slot] = Outcome(state: "failed", detail: detail)
+                        return
                     }
-                    defer { if cloudRead.ours { cloud?.evict(file.path) } }
                     startReading(file.path)
                     do {
                         let image = try ImageExtractor.prepare(url, maxPixel: screenshot ? 1536 : 1024,
@@ -586,6 +701,11 @@ public final class Indexer {
                             prepared.outcomes[slot] = Outcome(state: "failed", detail: "\(error)")
                         }
                     }
+                }
+                if let cloud {
+                    try cloud.readImages(batch, consume: decode)
+                } else {
+                    for slot in batch.indices { try decode(slot, .local(ours: false)) }
                 }
                 prepared.payload = .images(screenshot: screenshot, ready: ready)
             case .pdf:

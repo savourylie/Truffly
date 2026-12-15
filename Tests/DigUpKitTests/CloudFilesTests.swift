@@ -154,6 +154,139 @@ import Testing
         }
     }
 
+    /// The first eviction can be held until the second decode, proving cleanup is off the
+    /// decoding queue. Counts include outstanding reads and files still awaiting eviction.
+    final class ParallelProvider: CloudFileAccess, @unchecked Sendable {
+        let lock = NSLock()
+        let evictionStarted = DispatchSemaphore(value: 0)
+        let allowEviction = DispatchSemaphore(value: 0)
+        var blockFirst = false
+        var busy = false
+        var active = 0
+        var peak = 0
+        var outstanding = Set<String>()
+        var peakFiles = 0
+        var downloads = 0
+        var evictions = 0
+
+        func isDataless(_ path: String) -> Bool {
+            lock.withLock { !outstanding.contains(path) }
+        }
+
+        func download(_ path: String, timeout: TimeInterval) -> Bool {
+            lock.withLock {
+                active += 1
+                downloads += 1
+                peak = max(peak, active)
+                outstanding.insert(path)
+                peakFiles = max(peakFiles, outstanding.count)
+            }
+            Thread.sleep(forTimeInterval: 0.03)
+            lock.withLock { active -= 1 }
+            return true
+        }
+
+        func evict(_ path: String) -> Bool {
+            if blockFirst && path.hasSuffix("/0.jpg") {
+                evictionStarted.signal()
+                _ = allowEviction.wait(timeout: .now() + 3)
+            }
+            return lock.withLock {
+                guard !busy else { return false }
+                evictions += 1
+                outstanding.remove(path)
+                return true
+            }
+        }
+    }
+
+    func imageRecords(_ count: Int) throws -> [FileRecord] {
+        try (0..<count).map { i in
+            FileRecord(id: Int64(i), path: try file("\(i).jpg", bytes: 10), kind: .image,
+                       size: 10, mtime: 1, inode: 1, device: 1, state: "pending", detail: nil)
+        }
+    }
+
+    @Test func imageReadsOverlapAndKeepModelOrder() throws {
+        let provider = ParallelProvider()
+        provider.blockFirst = true
+        let reader = CloudReader()
+        reader.access = provider
+        var order: [Int] = []
+        try reader.readImages(imageRecords(8)) { slot, _ in
+            order.append(slot)
+            if slot == 1 {
+                #expect(provider.evictionStarted.wait(timeout: .now() + 2) == .success)
+                provider.allowEviction.signal()
+            }
+        }
+        reader.drainImages()
+        #expect(order == Array(0..<8))
+        #expect((2...4).contains(provider.peak))
+        #expect(provider.evictions == 8)
+        #expect(provider.outstanding.isEmpty)
+    }
+
+    @Test(arguments: [(2, 100), (8, 20), (8, 5)])
+    func prefetchRespectsFileAndByteLimits(limits: (Int, Int)) throws {
+        let provider = ParallelProvider()
+        let reader = CloudReader()
+        reader.access = provider
+        try reader.readImages(imageRecords(8), maxFiles: limits.0, maxBytes: Int64(limits.1)) { _, _ in }
+        reader.drainImages()
+        #expect(provider.peakFiles <= max(1, min(limits.0, limits.1 / 10)))
+        #expect(provider.evictions == 8)
+    }
+
+    @Test func aThrowDrainsEveryPrefetchedImage() throws {
+        let provider = ParallelProvider()
+        let reader = CloudReader()
+        reader.access = provider
+        let records = try imageRecords(8)
+        #expect(throws: CocoaError.self) {
+            try reader.readImages(records) { _, _ in throw CocoaError(.fileReadUnknown) }
+        }
+        reader.drainImages()
+        #expect(provider.downloads > 0)
+        #expect(provider.downloads == provider.evictions)
+        #expect(provider.outstanding.isEmpty)
+    }
+
+    @Test func decodingReturnsBeforeEvictionAndLeavesLocalImagesAlone() throws {
+        let provider = ParallelProvider()
+        provider.blockFirst = true
+        let reader = CloudReader()
+        reader.access = provider
+        let records = try imageRecords(2)
+        let local = records[1].path
+        provider.outstanding.insert(local)
+        try reader.readImages(records) { _, _ in }
+        #expect(provider.evictionStarted.wait(timeout: .now() + 2) == .success)
+        #expect(provider.lock.withLock { provider.evictions } == 0)
+        provider.allowEviction.signal()
+        reader.finishPass()
+        #expect(provider.outstanding == [local])
+        #expect(provider.downloads == 1)
+        #expect(provider.evictions == 1)
+    }
+
+    @Test func busyEvictionsKeepTheirReservations() throws {
+        let provider = ParallelProvider()
+        provider.busy = true
+        let reader = CloudReader()
+        reader.access = provider
+        var failed = 0
+        try reader.readImages(imageRecords(5), maxFiles: 2) { _, ready in
+            if case .failed = ready { failed += 1 }
+        }
+        reader.drainImages()
+        #expect(failed == 3)
+        #expect(provider.downloads == 2)
+        provider.busy = false
+        reader.finishPass()
+        #expect(provider.outstanding.isEmpty)
+    }
+
     @Test func busyFileIsRetriedUntilEvicted() throws {
         let path = try file("busy.pdf")
         let access = FakeCloudAccess(dataless: [path])
@@ -249,6 +382,7 @@ import Testing
         let scratch = folder.appendingPathComponent("scratch")
         let prepared = Indexer.prepare(Indexer.Job(files: [record]), options: IndexOptions(), into: scratch,
                                        cloud: reader)
+        reader.drainImages()
         #expect(prepared.outcomes.isEmpty)
         #expect(access.evicted == [path])   // downloaded for reading, then a placeholder again
     }
