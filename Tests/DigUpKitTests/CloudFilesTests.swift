@@ -129,6 +129,7 @@ import Testing
     final class FakeCloudAccess: CloudFileAccess, @unchecked Sendable {
         var dataless: Set<String>
         var failing = false
+        var transientFailures = 0
         var downloaded: [String] = []
         var evicted: [String] = []
         var busyAttempts = 0
@@ -141,6 +142,7 @@ import Testing
 
         func download(_ path: String, timeout: TimeInterval) -> Bool {
             downloaded.append(path)
+            if transientFailures > 0 { transientFailures -= 1; return false }
             guard !failing else { return false }
             dataless.remove(path)
             return true
@@ -222,7 +224,7 @@ import Testing
         }
         reader.drainImages()
         #expect(order == Array(0..<8))
-        #expect((2...4).contains(provider.peak))
+        #expect((2...6).contains(provider.peak))
         #expect(provider.evictions == 8)
         #expect(provider.outstanding.isEmpty)
     }
@@ -246,7 +248,7 @@ import Testing
         #expect(throws: CocoaError.self) {
             try reader.readImages(records) { _, _ in throw CocoaError(.fileReadUnknown) }
         }
-        reader.drainImages()
+        reader.finishPass()
         #expect(provider.downloads > 0)
         #expect(provider.downloads == provider.evictions)
         #expect(provider.outstanding.isEmpty)
@@ -301,7 +303,7 @@ import Testing
         reader.finishPass()
         #expect(access.evicted.count == 3)
         #expect(access.isDataless(path))
-        #expect(events == ["downloaded", "evict deferred", "evicted"])
+        #expect(events == ["downloading", "downloaded", "evict deferred", "evicted"])
     }
 
     @Test func changedFileIsLeftLocalOnRetry() throws {
@@ -332,7 +334,7 @@ import Testing
         reader.evict("/cloud/a.jpg")
         #expect(access.downloaded == ["/cloud/a.jpg"])
         #expect(access.evicted == ["/cloud/a.jpg"])
-        #expect(reports == ["downloaded", "evicted"])
+        #expect(reports == ["downloading", "downloaded", "evicted"])
     }
 
     @Test func aFileThatIsAlreadyHereIsLeftAlone() {
@@ -347,23 +349,95 @@ import Testing
         #expect(access.downloaded.isEmpty)
     }
 
-    @Test func aFailedDownloadHoldsTheRestBack() {
-        let access = FakeCloudAccess(dataless: ["/cloud/a.jpg", "/cloud/b.jpg"])
-        access.failing = true
+    @Test func transientDownloadRetriesOnlyThatFile() {
+        let access = FakeCloudAccess(dataless: ["a", "b"])
+        access.transientFailures = 1
         let reader = CloudReader()
         reader.access = access
+        guard case .local(ours: true) = reader.materialize("a", size: 10),
+              case .local(ours: true) = reader.materialize("b", size: 10) else {
+            Issue.record("both placeholders should be available")
+            return
+        }
+        #expect(access.downloaded == ["a", "a", "b"])
+    }
 
-        guard case .failed(let first) = reader.materialize("/cloud/a.jpg", size: 10) else {
-            Issue.record("a failed download must fail")
+    @Test func repeatedFailuresSlowTheQueueAndSuccessRestoresIt() {
+        let paths = (0..<32).map { String($0) }
+        let access = FakeCloudAccess(dataless: Set(paths))
+        let reader = CloudReader()
+        reader.access = access
+        #expect(reader.concurrency == 4)
+        for path in paths.prefix(28) { _ = reader.materialize(path, size: 10) }
+        #expect(reader.concurrency == 12)
+        access.failing = true
+        for path in ["28", "29"] {
+            guard case .failed = reader.materialize(path, size: 10) else {
+                Issue.record("permanent error should be reported")
+                return
+            }
+        }
+        #expect(reader.concurrency == 4)
+        #expect(reader.backoff == 2)
+        access.failing = false
+        guard case .local(ours: true) = reader.materialize("30", size: 10) else {
+            Issue.record("the next file should get a chance to download")
             return
         }
-        #expect(first == "in the cloud: download failed")
-        guard case .failed(let second) = reader.materialize("/cloud/b.jpg", size: 10) else {
-            Issue.record("the next placeholder must wait")
-            return
+        #expect(reader.backoff == 0)
+    }
+
+    @Test func lookaheadReusesTicketsAndDrainsOnStop() throws {
+        let provider = ParallelProvider()
+        let reader = CloudReader()
+        reader.access = provider
+        let files = try imageRecords(24)
+        try reader.readImages(Array(files.prefix(8)), following: Array(files.dropFirst(8))) { _, _ in }
+        try reader.readImages(Array(files[8..<16]), following: Array(files.suffix(8))) { _, _ in }
+        reader.finishPass()
+        #expect(provider.downloads > 16)
+        #expect(provider.downloads <= 24)
+        #expect(provider.peak <= 12)
+        #expect(provider.downloads == provider.evictions)
+        #expect(provider.outstanding.isEmpty)
+    }
+
+    @Test func editedImageStaysLocalAfterDecode() throws {
+        let provider = ParallelProvider()
+        let reader = CloudReader()
+        reader.access = provider
+        let records = try imageRecords(1)
+        try reader.readImages(records) { _, _ in
+            _ = try file("0.jpg", bytes: 20)
         }
-        #expect(second == "in the cloud: waiting for the network")
-        #expect(access.downloaded == ["/cloud/a.jpg"])   // the second wasn't tried
+        reader.finishPass()
+        #expect(provider.outstanding == [records[0].path])
+        #expect(provider.evictions == 0)
+    }
+
+    @Test func cloudNoiseDoesNotHideRealEdits() throws {
+        let path = try file("cloud.jpg")
+        let other = try file("other.jpg")
+        var changes = CloudChanges()
+        func enqueue(_ paths: [String], now: Date) -> Bool { changes.enqueue(paths, now: now) }
+        func needsSync(now: Date) -> Bool { changes.needsSync(now: now) }
+        let now = Date()
+        #expect(enqueue([path], now: now))
+        changes.record(path, state: "downloading", now: now)
+        #expect(!needsSync(now: now))
+        #expect(enqueue([other], now: now))
+        #expect(!enqueue([path], now: now))
+        #expect(needsSync(now: now))
+        changes.record(path, state: "evicted", now: now)
+        #expect(!enqueue([path], now: now))
+        #expect(enqueue([path], now: now.addingTimeInterval(31)))
+        #expect(needsSync(now: now.addingTimeInterval(31)))
+        _ = try file("cloud.jpg", bytes: 5)
+        #expect(enqueue([path], now: now))
+        #expect(needsSync(now: now))
+        try FileManager.default.removeItem(atPath: path)
+        #expect(enqueue([path], now: now))
+        #expect(needsSync(now: now))
     }
 
     @Test func aCloudFileIsEvictedOnceItHasBeenRead() throws {

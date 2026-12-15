@@ -132,6 +132,7 @@ nonisolated final class Engine: @unchecked Sendable {
     private var watchedRoots: [String] = []
     private var watchedSkips: [String] = []
     private var syncDebounce: DispatchWorkItem?
+    private var cloudChanges = CloudChanges()
     private var codeWatcher: FolderWatcher?
     private var codeSyncDebounce: DispatchWorkItem?
     private var codeChangedSince: Date?
@@ -146,9 +147,6 @@ nonisolated final class Engine: @unchecked Sendable {
     private var codeRoots: [URL]
     private var codeExcluded: [URL]
     private var fetchCloud: Bool
-    /// Paths the helper downloaded or evicted for reading (`fetchCloud`), with when: their FSEvents changes aren't
-    /// changes to index (a first pass would otherwise sync after every file). Pruned in `foldersChanged`.
-    private var cloudNoise: [String: Date] = [:]
 
     // indexQueue only
     /// Code search was turned off: the code index goes once no helper has it open.
@@ -486,28 +484,17 @@ nonisolated final class Engine: @unchecked Sendable {
     /// indexes (databases, logs, temp files) don't count: each sync rereads every folder.
     private func foldersChanged(_ changes: [FolderWatcher.Change]) {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let (types, noise) = lock.withLock { () -> (Set<String>, Set<String>) in
-            let cutoff = Date().addingTimeInterval(-30)
-            cloudNoise = cloudNoise.filter { $0.value >= cutoff }
-            return (Set(excludedTypes), Set(cloudNoise.keys))
-        }
+        let types = lock.withLock { Set(excludedTypes) }
         let paths = changes.filter { change in
-            !noise.contains(change.path)
-                && watchedRoots.contains { Rules.isWalked(change.path, root: $0, home: home, excluded: watchedSkips) }
+            watchedRoots.contains { Rules.isWalked(change.path, root: $0, home: home, excluded: watchedSkips) }
                 && Rules.changeMayMatter(change.path, isFolder: change.isFolder, excludedExtensions: types)
         }.map(\.path)
-        guard !paths.isEmpty else { return }
-        log("watch: \(paths.count) changed (\((paths.first as NSString?)?.lastPathComponent ?? ""))")
+        guard cloudChanges.enqueue(paths) else { return }
         syncDebounce?.cancel()
         let work = DispatchWorkItem { [self] in
-            // A `cloud` event can arrive just after the FSEvents callback: look again before a full crawl.
-            let fresh = lock.withLock { () -> [String] in
-                paths.filter { path in
-                    guard let seen = cloudNoise[path] else { return true }
-                    return Date().timeIntervalSince(seen) > 30
-                }
-            }
-            guard !fresh.isEmpty else { return }
+            // The helper's notification and FSEvents can arrive in either order.
+            guard cloudChanges.needsSync() else { return }
+            log("watch: changes require a sync")
             indexQueue.async { [self] in requestSync() }
         }
         syncDebounce = work
@@ -697,7 +684,9 @@ nonisolated final class Engine: @unchecked Sendable {
             log("indexer: the model or settings changed, indexing everything again (was: \(event["from"] as? String ?? "?"))")
         case "cloud":
             // A download or eviction DigUp asked for (`fetchCloud`) isn't a change to index: the watcher ignores it.
-            if let path = event["path"] as? String { lock.withLock { cloudNoise[path] = Date() } }
+            if let path = event["path"] as? String, let state = event["state"] as? String {
+                watchQueue.async { [self] in cloudChanges.record(path, state: state) }
+            }
         case "error":
             log("indexer: \(event["message"] as? String ?? "error")")
             update {
