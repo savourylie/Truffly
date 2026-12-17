@@ -148,6 +148,7 @@ final class SettingsState {
         let engine = app.engine
         clearingPreviews = clear
         previewStatus = clear ? "Clearing…" : "Checking existing files…"
+        log(clear ? "thumbnails: clearing" : "thumbnails: filling missing previews")
         previewTask = Task.detached(priority: .utility) { [self] in
             let message: String
             do {
@@ -166,6 +167,7 @@ final class SettingsState {
                 }
             } catch { message = String(describing: error) }
             await MainActor.run {
+                log("thumbnails: \(message)")
                 previewStatus = message
                 previewTask = nil
             }

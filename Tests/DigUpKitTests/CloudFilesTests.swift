@@ -183,6 +183,7 @@ import Testing
         let lock = NSLock()
         let evictionStarted = DispatchSemaphore(value: 0)
         let allowEviction = DispatchSemaphore(value: 0)
+        var unavailable: String?
         var blockFirst = false
         var busy = false
         var active = 0
@@ -197,6 +198,7 @@ import Testing
         }
 
         func download(_ path: String, timeout: TimeInterval) -> Bool {
+            if path == unavailable { return false }
             lock.withLock {
                 active += 1
                 downloads += 1

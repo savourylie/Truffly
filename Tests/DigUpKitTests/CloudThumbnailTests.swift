@@ -55,6 +55,20 @@ extension CloudFilesTests {
         #expect(provider.peakFiles <= 24)
         #expect(provider.outstanding.isEmpty)
         #expect(provider.downloads == provider.evictions)
+
+        try cache.clear()
+        let files = try store.files(under: [root.path]).sorted { $0.id < $1.id }
+        provider.unavailable = files[0].path
+        var saved = 0
+        do {
+            _ = try cache.fill(roots: [root.path], reader: reader, activity: { _, _ in }) { saved = $0 }
+            Issue.record("Expected a summary of skipped downloads")
+        } catch let error as Database.Failure {
+            #expect(error.message.contains("Could not download 1"))
+        }
+        #expect(saved == 39)
+        #expect(provider.outstanding.isEmpty)
+        #expect(provider.downloads == provider.evictions)
     }
 
     @Test func thumbnailsFollowCloudFilesOnly() throws {

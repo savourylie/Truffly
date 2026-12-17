@@ -117,6 +117,8 @@ public final class CloudThumbnails {
             try? FileManager.default.removeItem(at: folder)
         }
         var count = 0
+        var failed = 0
+        var consecutiveFailures = 0
         let folders = roots.flatMap { [$0, FolderSelection.realPath($0)] }
         let skipped = excluded.flatMap { [$0, FolderSelection.realPath($0)] }
         let types = Set(excludedTypes)
@@ -145,9 +147,16 @@ public final class CloudThumbnails {
                 try reader.readImages(missing) { index, result in
                     guard !Task.isCancelled, Self.enabled(in: directory) else { throw CancellationError() }
                     switch result {
-                    case .failed(let reason): throw Database.Failure(message: reason)
+                    case .failed(let reason):
+                        failed += 1
+                        consecutiveFailures += 1
+                        // Skip isolated provider errors but stop hammering an offline drive.
+                        if consecutiveFailures >= 12 {
+                            throw Database.Failure(message: "Saved \(count) thumbnails. Stopped after 12 consecutive failures (\(reason)).")
+                        }
+                        return
                     case .local(ours: false): return
-                    case .local(ours: true): break
+                    case .local(ours: true): consecutiveFailures = 0
                     }
                     let file = missing[index]
                     guard Self.matches(file), let bytes = try? autoreleasepool(invoking: {
@@ -160,6 +169,9 @@ public final class CloudThumbnails {
             } catch is CancellationError {
                 return count // finishPass drains outstanding downloads and evictions.
             }
+        }
+        if failed > 0 && !Task.isCancelled {
+            throw Database.Failure(message: "Saved \(count) thumbnails. Could not download \(failed) files. Run again to retry.")
         }
         return count
     }
