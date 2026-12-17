@@ -102,8 +102,13 @@ public final class CloudThumbnails {
     /// Only user-requested backfill reads placeholders. Never run the embedding model or change index state.
     public func fill(roots: [String], excluded: [String] = [], excludedTypes: [String] = [],
                      activity: @escaping (String, String) -> Void, progress: (Int) -> Void) throws -> Int {
+        try fill(roots: roots, excluded: excluded, excludedTypes: excludedTypes, reader: CloudReader(),
+                 activity: activity, progress: progress)
+    }
+
+    func fill(roots: [String], excluded: [String] = [], excludedTypes: [String] = [], reader: CloudReader,
+              activity: @escaping (String, String) -> Void, progress: (Int) -> Void) throws -> Int {
         let store = try IndexStore(directory: directory)
-        let reader = CloudReader()
         reader.report = activity
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -125,28 +130,35 @@ public final class CloudThumbnails {
                 """, [.int(last), .int(IndexOptions().maxCloudBytes)]) { batch.append(IndexStore.record($0)) }
             guard let end = batch.last else { break }
             last = end.id
+            var missing: [FileRecord] = []
             for file in batch {
                 if Task.isCancelled || !Self.enabled(in: directory) { return count }
                 guard FolderSelection.isSearched(file.path, folders: folders, skipped: skipped),
-                      !types.contains((file.path as NSString).pathExtension.lowercased()) else { continue }
-                guard let info = FileSystem.info(of: file.path), info.dataless, Self.matches(file, info),
+                      !types.contains((file.path as NSString).pathExtension.lowercased()),
+                      Self.matches(file), reader.access.isDataless(file.path),
                       try data(for: file.path) == nil else { continue }
-                switch reader.materialize(file.path, size: file.size) {
-                case .failed(let reason): throw Database.Failure(message: reason)
-                case .local(ours: false): continue
-                case .local(ours: true): break
+                missing.append(file)
+            }
+            // Share the indexer's bounded download window. Decode and write on this
+            // thread so the scratch folder and the SQLite connection stay serial.
+            do {
+                try reader.readImages(missing) { index, result in
+                    guard !Task.isCancelled, Self.enabled(in: directory) else { throw CancellationError() }
+                    switch result {
+                    case .failed(let reason): throw Database.Failure(message: reason)
+                    case .local(ours: false): return
+                    case .local(ours: true): break
+                    }
+                    let file = missing[index]
+                    guard Self.matches(file), let bytes = try? autoreleasepool(invoking: {
+                        try Self.jpeg(URL(fileURLWithPath: file.path), kind: file.kind, folder: folder)
+                    }), try save(bytes, for: file) else { return }
+                    count += 1
+                    progress(count)
+                    if Task.isCancelled { throw CancellationError() }
                 }
-                defer {
-                    if Self.matches(file) { reader.evict(file.path) }
-                    reader.retryEvictions()
-                }
-                guard !Task.isCancelled, Self.matches(file),
-                      let bytes = try? autoreleasepool(invoking: {
-                          try Self.jpeg(URL(fileURLWithPath: file.path), kind: file.kind, folder: folder)
-                      }) else { continue }
-                guard try save(bytes, for: file) else { continue }
-                count += 1
-                progress(count)
+            } catch is CancellationError {
+                return count // finishPass drains outstanding downloads and evictions.
             }
         }
         return count

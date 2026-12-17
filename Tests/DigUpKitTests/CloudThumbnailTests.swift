@@ -25,6 +25,38 @@ extension CloudFilesTests {
         for photo in photos { #expect(try cache.data(for: photo.path) != nil) }
     }
 
+    @Test func parallelFillDrainsOnStopAndResumesOnlyMissingFiles() throws {
+        let source = ImageTests.pictures.appendingPathComponent("pattern-o6.jpg")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        for i in 0..<40 {
+            try FileManager.default.copyItem(at: source, to: root.appendingPathComponent("\(i).jpg"))
+        }
+        let store = try IndexStore(directory: folder)
+        let indexer = try Indexer(store: store, options: IndexOptions()) { FakeEmbedder() }
+        _ = try indexer.sync([root])
+        _ = try indexer.run()
+        let cache = try CloudThumbnails(directory: folder)
+        let reader = CloudReader()
+        let provider = ParallelProvider()
+        reader.access = provider
+        try CloudThumbnails.enable(true, in: folder)
+        let first = try cache.fill(roots: [root.path], reader: reader, activity: { _, _ in }) { count in
+            if count == 2 { try? CloudThumbnails.enable(false, in: self.folder) }
+        }
+        #expect(first == 2)
+        #expect(provider.outstanding.isEmpty)
+        #expect(provider.downloads == provider.evictions)
+        let previous = provider.downloads
+        try CloudThumbnails.enable(true, in: folder)
+        let rest = try cache.fill(roots: [root.path], reader: reader, activity: { _, _ in }, progress: { _ in })
+        #expect(rest == 38)
+        #expect(provider.downloads == previous + rest)
+        #expect(provider.peak > 1 && provider.peak <= 12)
+        #expect(provider.peakFiles <= 24)
+        #expect(provider.outstanding.isEmpty)
+        #expect(provider.downloads == provider.evictions)
+    }
+
     @Test func thumbnailsFollowCloudFilesOnly() throws {
         let source = ImageTests.pictures.appendingPathComponent("pattern-o6.jpg")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

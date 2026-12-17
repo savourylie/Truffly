@@ -363,7 +363,7 @@ private struct FolderSettings: View {
                 }
                 HStack {
                     if let task = state.previewTask {
-                        if !state.clearingPreviews { Button("Stop after current file") { task.cancel() } }
+                        if !state.clearingPreviews { Button("Stop and release downloads") { task.cancel() } }
                     } else {
                         if state.keepPreviews && state.model.settings.fetchCloud {
                             Button("Fill missing thumbnails…") { confirmFill = true }

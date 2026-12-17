@@ -85,6 +85,20 @@ final class AppController {
         CodeEditor.current = CodeEditor.chosen(model.settings.codeEditor)
         download.onReady = { [weak self] in self?.engine.modelArrived() }
         engine.start()
+        // An explicit one-launch request can resume a user-started fill after an update.
+        if CommandLine.arguments.contains("--resume-thumbnail-fill") {
+            Task { [weak self] in
+                while let self, model.settings.fetchCloud, settingsWindow.state.keepPreviews {
+                    switch model.status.activity {
+                    case .idle:
+                        settingsWindow.state.updatePreviews(clear: false)
+                        return
+                    case .failed: return
+                    default: try await Task.sleep(for: .seconds(1))
+                    }
+                }
+            }
+        }
         let settings = model.settings
         if !settings.onboarded, settings.roots.isEmpty {
             showOnboarding()
