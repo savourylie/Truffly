@@ -148,6 +148,10 @@ nonisolated final class Engine: @unchecked Sendable {
     private var codeExcluded: [URL]
     private var fetchCloud: Bool
 
+    func notePreviewTransfer(_ path: String, state: String) {
+        watchQueue.async { [self] in cloudChanges.record(path, state: state) }
+    }
+
     // indexQueue only
     /// Code search was turned off: the code index goes once no helper has it open.
     private var deleteCodeIndex = false
@@ -685,7 +689,7 @@ nonisolated final class Engine: @unchecked Sendable {
         case "cloud":
             // A download or eviction DigUp asked for (`fetchCloud`) isn't a change to index: the watcher ignores it.
             if let path = event["path"] as? String, let state = event["state"] as? String {
-                watchQueue.async { [self] in cloudChanges.record(path, state: state) }
+                notePreviewTransfer(path, state: state)
             }
         case "error":
             log("indexer: \(event["message"] as? String ?? "error")")

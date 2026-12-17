@@ -126,6 +126,51 @@ final class SettingsState {
     private(set) var codeIndexSize: Int64 = 0
     var launchAtLogin = false
     var loginProblem: String?
+    var keepPreviews = false
+    var previewStatus = ""
+    var previewTask: Task<Void, Never>?
+    var clearingPreviews = false
+
+    func setPreviews(_ on: Bool) {
+        do {
+            try CloudThumbnails.enable(on, in: model.settings.indexDirectory)
+            keepPreviews = on
+            previewStatus = ""
+        } catch { previewStatus = error.localizedDescription }
+    }
+
+    func updatePreviews(clear: Bool) {
+        guard previewTask == nil else { return }
+        let directory = model.settings.indexDirectory
+        let roots = model.settings.roots.map(\.path)
+        let excluded = model.settings.excludedFolders.map(\.path)
+        let types = model.settings.excludedTypes
+        let engine = app.engine
+        clearingPreviews = clear
+        previewStatus = clear ? "Clearing…" : "Checking existing files…"
+        previewTask = Task.detached(priority: .utility) { [self] in
+            let message: String
+            do {
+                let cache = try CloudThumbnails(directory: directory)
+                if clear {
+                    try cache.clear()
+                    message = "Thumbnails cleared."
+                } else {
+                    let count = try cache.fill(roots: roots, excluded: excluded, excludedTypes: types,
+                                               activity: engine.notePreviewTransfer) { count in
+                        if count == 1 || count.isMultiple(of: 25) {
+                            Task { @MainActor in self.previewStatus = "Saved \(count) thumbnails…" }
+                        }
+                    }
+                    message = Task.isCancelled ? "Stopped after \(count) thumbnails." : "Saved \(count) thumbnails."
+                }
+            } catch { message = String(describing: error) }
+            await MainActor.run {
+                previewStatus = message
+                previewTask = nil
+            }
+        }
+    }
     var checksForUpdates = false
     @ObservationIgnored let app: AppController
     @ObservationIgnored var selectTab: (SettingsTab) -> Void = { _ in }
@@ -134,6 +179,7 @@ final class SettingsState {
 
     init(app: AppController) {
         self.app = app
+        keepPreviews = CloudThumbnails.enabled(in: app.model.settings.indexDirectory)
     }
 
     @ObservationIgnored private var lastRefresh = Date.distantPast
@@ -260,6 +306,7 @@ private struct GeneralSettings: View {
 private struct FolderSettings: View {
     @Bindable var state: SettingsState
     @State private var removing: Engine.RootSummary?
+    @State private var confirmFill = false
 
     var body: some View {
         Form {
@@ -292,7 +339,10 @@ private struct FolderSettings: View {
             }
             Section {
                 Toggle(isOn: Binding(get: { state.model.settings.fetchCloud },
-                                     set: { state.app.setFetchCloud($0) })) {
+                                     set: { on in
+                                         if !on { state.previewTask?.cancel() }
+                                         state.app.setFetchCloud(on)
+                                     })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Index files that are only in the cloud")
                         Text("iCloud Drive and other cloud folders keep some files off this Mac. With this on, DigUp "
@@ -303,6 +353,32 @@ private struct FolderSettings: View {
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                }
+                if state.model.settings.fetchCloud {
+                    Toggle("Keep cloud thumbnails on this Mac", isOn: Binding(
+                        get: { state.keepPreviews }, set: state.setPreviews))
+                        .disabled(state.previewTask != nil)
+                    Text("Saves one small image per cloud photo, video or PDF during indexing. Turning this off keeps existing thumbnails until you clear them.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                HStack {
+                    if let task = state.previewTask {
+                        if !state.clearingPreviews { Button("Stop after current file") { task.cancel() } }
+                    } else {
+                        if state.keepPreviews && state.model.settings.fetchCloud {
+                            Button("Fill missing thumbnails…") { confirmFill = true }
+                                .disabled(state.model.status.activity != .idle)
+                                .help("Available when indexing is idle")
+                                .confirmationDialog("Download existing cloud files to make thumbnails?",
+                                                    isPresented: $confirmFill) {
+                                    Button("Download and create thumbnails") { state.updatePreviews(clear: false) }
+                                } message: {
+                                    Text("This can use substantial bandwidth. DigUp removes each temporary download and leaves embeddings unchanged.")
+                                }
+                        }
+                        Button("Clear thumbnails") { state.updatePreviews(clear: true) }
+                    }
+                    Text(state.previewStatus).font(.caption).foregroundStyle(.secondary)
                 }
             } footer: {
                 Text("Turning it off takes those files out of the index again. They leave the index either way "

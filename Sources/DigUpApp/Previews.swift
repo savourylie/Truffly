@@ -23,7 +23,7 @@ final class Previews {
 
     func load(_ row: ResultRow, side: CGFloat, scale: CGFloat) async -> NSImage? {
         if let image = cached(row, side: side) { return image }
-        guard row.url.canPreviewLocally else { return nil }
+        guard row.url.canPreviewLocally else { return await Thumbnails.cloudImage(row.url) }
         var picture: CGImage?
         if row.kind == .video, let loc = row.loc {
             picture = await Self.frame(of: row.url, at: loc, pixels: side * scale)
@@ -197,7 +197,9 @@ struct PreviewPicture: View {
                 CodeLines(row: row)
                     .frame(maxWidth: size.width, maxHeight: size.height)
                     .onTapGesture(count: 2, perform: open)
-            } else if row.segment == .chunk {
+            } else if row.segment == .chunk || (row.kind == .doc && row.excerpt != nil)
+                        || (row.kind == .pdf && row.page != nil && row.excerpt?.isEmpty == false
+                            && !row.url.canPreviewLocally) {
                 Passage(row: row)
                     .frame(maxWidth: size.width, maxHeight: size.height)
                     .onTapGesture(count: 2, perform: open)
@@ -253,7 +255,9 @@ struct PreviewPicture: View {
 
     /// The page or moment that matched, on the picture; for a video, where in it.
     @ViewBuilder private var marks: some View {
-        if let place = row.place {
+        if !row.url.canPreviewLocally && (row.kind == .video || row.kind == .pdf) {
+            PlaceBadge(text: row.kind == .pdf ? "First page" : "Video preview", onImage: true)
+        } else if let place = row.place {
             VStack(alignment: .leading, spacing: 7) {
                 PlaceBadge(text: place, onImage: true)
                 if row.kind == .video, let loc = row.loc, let duration = row.duration, duration > 0 {
@@ -387,7 +391,7 @@ struct Passage: View {
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.12),
                                                                                     lineWidth: 0.5))
         .shadow(color: .black.opacity(0.15), radius: 5, y: 2)
-        .task(id: row.previewKey) { text = await Previews.shared.passage(row.segmentID, false) }
+        .task(id: row.previewKey) { text = row.segment == .name ? nil : await Previews.shared.passage(row.segmentID, false) }
     }
 
     /// "Part 2 of 5", when the document has more than one.

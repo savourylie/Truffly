@@ -613,7 +613,14 @@ private struct GridCell: View {
                             .font(.system(size: 34, weight: .light))
                             .foregroundStyle(Brand.gradient)
                     } else {
-                        MomentThumbnail(row: row)
+                        if row.kind == .doc, let excerpt = row.excerpt, !row.url.canPreviewLocally {
+                            Text(highlighted(excerpt, size: 11))
+                                .lineLimit(6)
+                                .padding(12)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        } else {
+                            MomentThumbnail(row: row)
+                        }
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -628,7 +635,9 @@ private struct GridCell: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if let place = row.place { PlaceBadge(text: place, onImage: true).padding(6) }
+                if let place = row.place, row.url.canPreviewLocally {
+                    PlaceBadge(text: place, onImage: true).padding(6)
+                }
             }
             .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: selected ? 3 : 0.5)

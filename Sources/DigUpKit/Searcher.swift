@@ -237,6 +237,14 @@ public final class Searcher {
                 }
                 if matchedKind != SegmentKind.name.rawValue { snippet = excerpt(text, limit: 400) }
             }
+            // Name-only document hits have no passage of their own. Use an indexed
+            // excerpt so a cloud document can be recognized without opening it.
+            if kind == .doc && segment == .name && snippet == nil && FileSystem.info(of: path)?.dataless == true {
+                try store.db.query("""
+                    SELECT excerpt FROM segments WHERE file=? AND kind='chunk' AND excerpt IS NOT NULL
+                    ORDER BY id LIMIT 1
+                    """, [.int(file)]) { storedExcerpt = $0.text(0) }
+            }
             hits.append(SearchHit(path: path, kind: kind, score: score, z: semantic?.z, cosine: semantic?.cosine,
                                   keywordRank: keyword?.0, segment: segment, segmentID: segmentID, loc: loc,
                                   locEnd: locEnd,

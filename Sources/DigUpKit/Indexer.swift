@@ -341,6 +341,9 @@ public final class Indexer {
 
     /// Reading files only in the cloud (`IndexOptions.fetchCloud`): downloads them first, evicts them after.
     let cloud = CloudReader()
+    #if os(macOS)
+    private var thumbnails: CloudThumbnails?
+    #endif
     /// Reports each cloud download and eviction (path, state), for the app's watcher to ignore those paths.
     public var onCloud: ((String, String) -> Void)? {
         didSet { cloud.report = onCloud }
@@ -429,6 +432,11 @@ public final class Indexer {
                 summary.removed += 1
             }
         }
+        #if os(macOS)
+        if !options.code, summary.removed + summary.changed + summary.moved > 0 {
+            CloudThumbnails.pruneIfPresent(in: store.directory)
+        }
+        #endif
         return summary
     }
 
@@ -554,6 +562,12 @@ public final class Indexer {
             // commits: without a pool per job it all stayed until the process exited (~30 KB a text chunk).
             let modelWasRunning = worker != nil
             let results = try autoreleasepool { try commit(prepared) }
+            #if os(macOS)
+            for (slot, bytes) in prepared.thumbnails where ["done", "partial"].contains(results[slot].0) {
+                if thumbnails == nil { thumbnails = try? CloudThumbnails(directory: store.directory) }
+                _ = try? thumbnails?.save(bytes, for: job.files[slot])
+            }
+            #endif
             let seconds = Date().timeIntervalSince(started)
             if modelWasRunning { measure(prepared, seconds: seconds) }   // else it's seconds of the model starting
             committed(index, job, results, seconds / Double(job.files.count))
@@ -645,6 +659,7 @@ public final class Indexer {
         let folder: URL
         var outcomes: [Int: Outcome] = [:]   // files already settled (skipped or failed while reading)
         var payload = Payload.nothing
+        var thumbnails: [Int: Data] = [:]
     }
 
     struct Outcome: Sendable {
@@ -707,8 +722,10 @@ public final class Indexer {
         jobsPrepared += 1
         let (options, folder) = (options, scratch.appendingPathComponent("batch-\(jobsPrepared)"))
         let cloud: CloudReader? = options.fetchCloud ? cloud : nil   // the code index never reads the cloud
+        let directory = store.directory
         preparing.async {
-            pending.fulfill(Self.prepare(job, options: options, into: folder, cloud: cloud, following: following))
+            pending.fulfill(Self.prepare(job, options: options, into: folder, cloud: cloud,
+                                         following: following, directory: directory))
         }
         return pending
     }
@@ -724,13 +741,16 @@ public final class Indexer {
     }
 
     static func prepare(_ job: Job, options: IndexOptions, into folder: URL, cloud: CloudReader? = nil,
-                        following: [FileRecord] = []) -> Prepared {
+                        following: [FileRecord] = [], directory: URL? = nil) -> Prepared {
         let batch = job.files
         let images = job.isImageBatch
         if !images { cloud?.drainImages() }
         cloud?.releaseHeld(unless: job.step == nil ? nil : batch[0].path)
         defer { if !images { cloud?.retryEvictions() } }
         var prepared = Prepared(batch: batch, step: job.step, folder: folder)
+        #if os(macOS)
+        let cache = cloud != nil && job.step == nil && directory.map { CloudThumbnails.enabled(in: $0) } == true
+        #endif
         let url = URL(fileURLWithPath: batch[0].path)
         startReading(batch[0].path)   // a download that doesn't come counts too
         defer { readingLock.withLock { reading = nil } }
@@ -752,6 +772,12 @@ public final class Indexer {
                         let image = try ImageExtractor.prepare(url, maxPixel: screenshot ? 1536 : 1024,
                                                                minSide: options.minImageSide, to: folder,
                                                                png: screenshot)
+                        #if os(macOS)
+                        if cache, case .local(ours: true) = result {
+                            prepared.thumbnails[slot] = try? CloudThumbnails.jpeg(URL(fileURLWithPath: image.path),
+                                                                                kind: .image, folder: folder)
+                        }
+                        #endif
                         let ocr = screenshot ? OCR.text(ofImageAt: url) : ""
                         ready.append(ReadyImage(slot: slot, image: image, ocr: ocr))
                     } catch let error as ExtractError {
@@ -786,6 +812,11 @@ public final class Indexer {
                         .clamped(to: 0..<min(total, options.maxPages))
                     return wanted
                 }, minText: options.minPageText, renderPixels: 1400, to: folder)
+                #if os(macOS)
+                if cache && cloudRead.ours {
+                    prepared.thumbnails[0] = try? CloudThumbnails.jpeg(url, kind: .pdf, folder: folder)
+                }
+                #endif
                 prepared.payload = .pdf(pages: read.pages, read: wanted, total: read.total, title: read.title)
             case .doc:
                 let cloudRead = materialize(batch[0], cloud: cloud)
@@ -835,6 +866,12 @@ public final class Indexer {
                     ? try runBlocking { try await AudioExtractor.windows(of: url, window: window, hop: hop, to: folder) }
                         .pieces
                     : []
+                #if os(macOS)
+                if cache && cloudRead.ours, let frame = frames.first {
+                    prepared.thumbnails[0] = try? CloudThumbnails.jpeg(URL(fileURLWithPath: frame.path),
+                                                                     kind: .image, folder: folder)
+                }
+                #endif
                 prepared.payload = .video(frames: frames, sound: sound, duration: duration)
             case .code:
                 prepared.payload = .code(try CodeExtractor.read(url, options: options))

@@ -1,0 +1,155 @@
+#if os(macOS)
+import Foundation
+
+/// Disposable per-index previews. Only the explicit Settings switch creates the opt-in marker.
+/// Each caller owns its connection on a single queue.
+public final class CloudThumbnails {
+    private let db: Database
+    private let directory: URL
+    private static func marker(_ directory: URL) -> URL {
+        directory.appendingPathComponent("keep-cloud-thumbnails")
+    }
+
+    public static func enabled(in directory: URL) -> Bool {
+        FileManager.default.fileExists(atPath: marker(directory).path)
+    }
+
+    public static func enable(_ on: Bool, in directory: URL) throws {
+        if on {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data().write(to: marker(directory), options: .atomic)
+        } else if enabled(in: directory) {
+            try FileManager.default.removeItem(at: marker(directory))
+        }
+    }
+
+    public init(directory: URL) throws {
+        self.directory = directory
+        db = try Database(path: directory.appendingPathComponent("thumbnails.sqlite").path)
+        try db.execute("""
+            CREATE TABLE IF NOT EXISTS previews(
+                path TEXT PRIMARY KEY, device INTEGER, inode INTEGER, size INTEGER, mtime REAL, jpeg BLOB
+            )
+            """)
+    }
+
+    public func clear() throws {
+        try db.execute("DELETE FROM previews; VACUUM")
+    }
+
+    static func pruneIfPresent(in directory: URL) {
+        guard FileManager.default.fileExists(atPath: directory.appendingPathComponent("thumbnails.sqlite").path)
+        else { return }
+        try? CloudThumbnails(directory: directory).prune()
+    }
+
+    private func prune() throws {
+        try db.run("ATTACH DATABASE ? AS idx", [.text(directory.appendingPathComponent(IndexStore.mainFile).path)])
+        defer { try? db.execute("DETACH DATABASE idx") }
+        try db.execute("""
+            DELETE FROM previews AS p WHERE NOT EXISTS (
+                SELECT 1 FROM idx.files f WHERE f.path=p.path AND f.device=p.device
+                AND f.inode=p.inode AND f.size=p.size AND f.mtime=p.mtime)
+            """)
+    }
+
+    private static func key(_ path: String, _ info: FileInfo) -> [SQLValue] {
+        [.text(path), .int(Int64(bitPattern: info.device)), .int(Int64(bitPattern: info.inode)),
+         .int(info.size), .double(info.mtime)]
+    }
+
+    public func data(for path: String) throws -> Data? {
+        guard Self.enabled(in: directory), let info = FileSystem.info(of: path), info.isRegular else { return nil }
+        var result: Data?
+        try db.query("SELECT jpeg FROM previews WHERE path=? AND device=? AND inode=? AND size=? AND mtime=?",
+                     Self.key(path, info)) { result = $0.blob(0) }
+        return result
+    }
+
+    private static func matches(_ file: FileRecord, _ current: FileInfo? = nil) -> Bool {
+        guard let info = current ?? FileSystem.info(of: file.path) else { return false }
+        return info.isRegular && info.device == file.device && info.inode == file.inode
+            && info.size == file.size && info.mtime == file.mtime
+    }
+
+    @discardableResult
+    func save(_ data: Data, for file: FileRecord) throws -> Bool {
+        guard let info = FileSystem.info(of: file.path), Self.matches(file, info), Self.enabled(in: directory) else { return false }
+        try db.run("INSERT OR REPLACE INTO previews VALUES(?,?,?,?,?,?)", Self.key(file.path, info) + [.blob(data)])
+        return true
+    }
+
+    static func jpeg(_ source: URL, kind: FileKind, folder: URL) throws -> Data? {
+        let output: URL
+        switch kind {
+        case .pdf:
+            output = folder.appendingPathComponent("cover.jpg")
+            try PDFExtractor.renderPage(1, of: source, pixels: 256, to: output)
+        case .video:
+            let frames = try runBlocking {
+                try await VideoExtractor.keyframes(of: source, every: 1, maxPixel: 256, maxFrames: 1, to: folder)
+            }
+            guard let frame = frames.frames.first else { return nil }
+            output = URL(fileURLWithPath: frame.path)
+        default:
+            let image = try ImageExtractor.prepare(source, maxPixel: 256, minSide: 0, to: folder, png: false)
+            output = URL(fileURLWithPath: image.path)
+        }
+        defer { try? FileManager.default.removeItem(at: output) }
+        return try Data(contentsOf: output)
+    }
+
+    /// Only user-requested backfill reads placeholders. Never run the embedding model or change index state.
+    public func fill(roots: [String], excluded: [String] = [], excludedTypes: [String] = [],
+                     activity: @escaping (String, String) -> Void, progress: (Int) -> Void) throws -> Int {
+        let store = try IndexStore(directory: directory)
+        let reader = CloudReader()
+        reader.report = activity
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            reader.finishPass()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        var count = 0
+        let folders = roots.flatMap { [$0, FolderSelection.realPath($0)] }
+        let skipped = excluded.flatMap { [$0, FolderSelection.realPath($0)] }
+        let types = Set(excludedTypes)
+        var last: Int64 = 0
+        // Don't hold a read transaction across network calls or load a whole library into RAM.
+        while !Task.isCancelled && Self.enabled(in: directory) {
+            var batch: [FileRecord] = []
+            try store.db.query("""
+                SELECT \(IndexStore.fileColumns) FROM files WHERE id>? AND state='done'
+                AND kind IN ('image','screenshot','video','pdf') AND size<=? ORDER BY id LIMIT 256
+                """, [.int(last), .int(IndexOptions().maxCloudBytes)]) { batch.append(IndexStore.record($0)) }
+            guard let end = batch.last else { break }
+            last = end.id
+            for file in batch {
+                if Task.isCancelled || !Self.enabled(in: directory) { return count }
+                guard FolderSelection.isSearched(file.path, folders: folders, skipped: skipped),
+                      !types.contains((file.path as NSString).pathExtension.lowercased()) else { continue }
+                guard let info = FileSystem.info(of: file.path), info.dataless, Self.matches(file, info),
+                      try data(for: file.path) == nil else { continue }
+                switch reader.materialize(file.path, size: file.size) {
+                case .failed(let reason): throw Database.Failure(message: reason)
+                case .local(ours: false): continue
+                case .local(ours: true): break
+                }
+                defer {
+                    if Self.matches(file) { reader.evict(file.path) }
+                    reader.retryEvictions()
+                }
+                guard !Task.isCancelled, Self.matches(file),
+                      let bytes = try? autoreleasepool(invoking: {
+                          try Self.jpeg(URL(fileURLWithPath: file.path), kind: file.kind, folder: folder)
+                      }) else { continue }
+                guard try save(bytes, for: file) else { continue }
+                count += 1
+                progress(count)
+            }
+        }
+        return count
+    }
+}
+#endif

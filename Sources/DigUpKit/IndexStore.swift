@@ -313,6 +313,9 @@ public final class IndexStore {
         try db.transaction {
             for id in gone { try delete(id) }
         }
+        #if os(macOS)
+        if file.lastPathComponent == Self.mainFile { CloudThumbnails.pruneIfPresent(in: directory) }
+        #endif
         return gone.count
     }
 

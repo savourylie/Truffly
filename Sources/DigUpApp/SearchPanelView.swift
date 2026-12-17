@@ -247,7 +247,7 @@ private struct PanelRow: View {
                         .truncationMode(.middle)
                     if let place = row.place { PlaceBadge(text: place) }
                 }
-                if let excerpt = row.excerpt, row.matchedWords, row.kind != .code {
+                if let excerpt = row.excerpt, (row.matchedWords || !row.url.canPreviewLocally), row.kind != .code {
                     Text(highlighted(excerpt, size: 11))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)

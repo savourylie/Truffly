@@ -17,7 +17,7 @@ final class Thumbnails {
 
     func load(_ url: URL, side: CGFloat, scale: CGFloat) async -> NSImage? {
         if let image = cached(url, side: side) { return image }
-        guard url.canPreviewLocally else { return nil }
+        guard url.canPreviewLocally else { return await Self.cloudImage(url) }
         inFlight += 1
         defer {
             inFlight -= 1
@@ -69,5 +69,26 @@ final class Thumbnails {
         let pending = waiters
         waiters = []
         pending.forEach { $0() }
+    }
+}
+
+/// Serialize cache reads off the main thread. Never ask Quick Look to open a placeholder.
+private actor PreviewReader {
+    private var store: CloudThumbnails?
+
+    func bytes(_ path: String, directory: URL) -> Data? {
+        guard CloudThumbnails.enabled(in: directory) else { return nil }
+        if store == nil { store = try? CloudThumbnails(directory: directory) }
+        return try? store?.data(for: path)
+    }
+}
+
+extension Thumbnails {
+    private static let reader = PreviewReader()
+
+    static func cloudImage(_ url: URL) async -> NSImage? {
+        guard let directory = Estimates.indexDirectory,
+              let data = await reader.bytes(url.path, directory: directory) else { return nil }
+        return NSImage(data: data)
     }
 }
