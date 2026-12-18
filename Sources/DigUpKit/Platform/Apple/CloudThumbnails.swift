@@ -117,11 +117,39 @@ public final class CloudThumbnails {
             try? FileManager.default.removeItem(at: folder)
         }
         var count = 0
+        var retry: [FileRecord] = []
         var failed = 0
         var consecutiveFailures = 0
         let folders = roots.flatMap { [$0, FolderSelection.realPath($0)] }
         let skipped = excluded.flatMap { [$0, FolderSelection.realPath($0)] }
         let types = Set(excludedTypes)
+        func process(_ missing: [FileRecord], with reader: CloudReader, retrying: Bool) throws {
+            // Share the indexer's bounded download window. Decode and write on this
+            // thread so the scratch folder and the SQLite connection stay serial.
+            try reader.readImages(missing) { index, result in
+                guard !Task.isCancelled, Self.enabled(in: directory) else { throw CancellationError() }
+                switch result {
+                case .failed(let reason):
+                    if retrying { failed += 1 } else { retry.append(missing[index]) }
+                    consecutiveFailures += 1
+                    // Skip isolated provider errors but stop hammering an offline drive.
+                    if consecutiveFailures >= 12 {
+                        throw Database.Failure(message: "Saved \(count) thumbnails. Stopped after 12 consecutive failures (\(reason)).")
+                    }
+                    return
+                case .local(ours: false): return
+                case .local(ours: true): consecutiveFailures = 0
+                }
+                let file = missing[index]
+                guard Self.matches(file), let bytes = try? autoreleasepool(invoking: {
+                    try Self.jpeg(URL(fileURLWithPath: file.path), kind: file.kind, folder: folder)
+                }), try save(bytes, for: file) else { return }
+                count += 1
+                progress(count)
+                if Task.isCancelled { throw CancellationError() }
+            }
+        }
+
         var last: Int64 = 0
         // Don't hold a read transaction across network calls or load a whole library into RAM.
         while !Task.isCancelled && Self.enabled(in: directory) {
@@ -141,33 +169,24 @@ public final class CloudThumbnails {
                       try data(for: file.path) == nil else { continue }
                 missing.append(file)
             }
-            // Share the indexer's bounded download window. Decode and write on this
-            // thread so the scratch folder and the SQLite connection stay serial.
-            do {
-                try reader.readImages(missing) { index, result in
-                    guard !Task.isCancelled, Self.enabled(in: directory) else { throw CancellationError() }
-                    switch result {
-                    case .failed(let reason):
-                        failed += 1
-                        consecutiveFailures += 1
-                        // Skip isolated provider errors but stop hammering an offline drive.
-                        if consecutiveFailures >= 12 {
-                            throw Database.Failure(message: "Saved \(count) thumbnails. Stopped after 12 consecutive failures (\(reason)).")
-                        }
-                        return
-                    case .local(ours: false): return
-                    case .local(ours: true): consecutiveFailures = 0
-                    }
-                    let file = missing[index]
-                    guard Self.matches(file), let bytes = try? autoreleasepool(invoking: {
-                        try Self.jpeg(URL(fileURLWithPath: file.path), kind: file.kind, folder: folder)
-                    }), try save(bytes, for: file) else { return }
-                    count += 1
-                    progress(count)
-                    if Task.isCancelled { throw CancellationError() }
+            do { try process(missing, with: reader, retrying: false) }
+            catch is CancellationError { return count }
+        }
+        if !retry.isEmpty && !Task.isCancelled && Self.enabled(in: directory) {
+            reader.drainImages()
+            let second = CloudReader(retrying: true)
+            second.access = reader.access
+            second.report = activity
+            defer { second.finishPass() }
+            consecutiveFailures = 0
+            for start in stride(from: 0, to: retry.count, by: 256) {
+                if Task.isCancelled || !Self.enabled(in: directory) { return count }
+                let remaining = try retry[start...].prefix(256).filter { file in
+                    guard Self.matches(file), second.access.isDataless(file.path) else { return false }
+                    return try data(for: file.path) == nil
                 }
-            } catch is CancellationError {
-                return count // finishPass drains outstanding downloads and evictions.
+                do { try process(remaining, with: second, retrying: true) }
+                catch is CancellationError { return count }
             }
         }
         if failed > 0 && !Task.isCancelled {

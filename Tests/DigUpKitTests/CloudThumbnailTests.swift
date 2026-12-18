@@ -67,6 +67,13 @@ extension CloudFilesTests {
             #expect(error.message.contains("Could not download 1"))
         }
         #expect(saved == 39)
+        #expect(provider.attempts == 4)
+        provider.attempts = 0
+        provider.recoverAfter = 2
+        let recovered = try cache.fill(roots: [root.path], reader: reader, activity: { _, _ in }, progress: { _ in })
+        #expect(recovered == 1)
+        #expect(provider.attempts == 3)
+        #expect(try cache.data(for: files[0].path) != nil)
         #expect(provider.outstanding.isEmpty)
         #expect(provider.downloads == provider.evictions)
     }

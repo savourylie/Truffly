@@ -44,23 +44,44 @@ final class CloudReader: @unchecked Sendable {
     private var successes = 0
     private var failures = 0
     private var stopping = false
+    private let ceiling: Int
+    private let slowAfter: TimeInterval
+
+    init(retrying: Bool = false, slowAfter: TimeInterval = 15) {
+        ceiling = retrying ? 2 : 12
+        self.slowAfter = slowAfter
+        downloads.maxConcurrentOperationCount = min(4, ceiling)
+    }
+
+    static func timeout(for size: Int64) -> TimeInterval {
+        min(600, 120 + Double(size) / (256 * 1024))
+    }
+
+    private func slowDown(from initial: Int) {
+        lock.withLock {
+            successes = 0
+            downloads.maxConcurrentOperationCount = min(concurrency, max(min(4, ceiling), initial / 2))
+        }
+    }
+
     var concurrency: Int { downloads.maxConcurrentOperationCount }
 
     // Increase by two after a healthy window. Halve on pressure and slow repeated
     // failures without turning an offline interval into thousands of failed rows.
-    private func record(success: Bool) {
+    private func record(success: Bool, slow: Bool = false) {
         lock.withLock {
             if success {
                 failures = 0
+                if slow { successes = 0; return }
                 successes += 1
                 if successes >= concurrency {
-                    downloads.maxConcurrentOperationCount = min(12, concurrency + 2)
+                    downloads.maxConcurrentOperationCount = min(ceiling, concurrency + 2)
                     successes = 0
                 }
             } else {
                 successes = 0
                 failures += 1
-                downloads.maxConcurrentOperationCount = max(4, concurrency / 2)
+                downloads.maxConcurrentOperationCount = max(min(4, ceiling), concurrency / 2)
             }
         }
     }
@@ -98,7 +119,7 @@ final class CloudReader: @unchecked Sendable {
         guard access.isDataless(path) else { return .local(ours: false) }
         let delay = backoff
         if delay > 0 { Thread.sleep(forTimeInterval: delay) }
-        let timeout = min(600, 60 + Double(size) / (256 * 1024))
+        let timeout = Self.timeout(for: size)
         let started = Date()
         // Retry one short-lived error within the original watchdog allowance. If the
         // provider finished outside our call, don't claim a now-local copy as ours.
@@ -108,8 +129,19 @@ final class CloudReader: @unchecked Sendable {
             let remaining = timeout - Date().timeIntervalSince(started)
             guard remaining > 0 else { break }
             if attempt == 0 { notify(path, "downloading") }
-            if access.download(path, timeout: remaining) {
-                record(success: true)
+            // Slow a stalled window while reads are still blocked. Allow for transfer
+            // time on large files. A slow success should not immediately ramp back up.
+            let deadline = DispatchTime.now() + min(60, slowAfter + Double(size) / 2_097_152)
+            let initial = concurrency
+            let alarm = DispatchWorkItem { [weak self] in self?.slowDown(from: initial) }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: deadline, execute: alarm)
+            let downloaded = access.download(path, timeout: remaining)
+            alarm.cancel()
+            if downloaded {
+                let slow = DispatchTime.now() >= deadline
+                // The utility queue may have been saturated when the timer was due.
+                if slow { slowDown(from: initial) }
+                record(success: true, slow: slow)
                 notify(path, "downloaded")
                 return .local(ours: true)
             }

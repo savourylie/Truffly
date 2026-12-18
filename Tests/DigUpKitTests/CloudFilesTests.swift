@@ -184,6 +184,8 @@ import Testing
         let evictionStarted = DispatchSemaphore(value: 0)
         let allowEviction = DispatchSemaphore(value: 0)
         var unavailable: String?
+        var recoverAfter = Int.max
+        var attempts = 0
         var blockFirst = false
         var busy = false
         var active = 0
@@ -198,7 +200,9 @@ import Testing
         }
 
         func download(_ path: String, timeout: TimeInterval) -> Bool {
-            if path == unavailable { return false }
+            if path == unavailable, lock.withLock({ attempts += 1; return attempts <= recoverAfter }) {
+                return false
+            }
             lock.withLock {
                 active += 1
                 downloads += 1
@@ -383,6 +387,24 @@ import Testing
             return
         }
         #expect(access.downloaded == ["a", "a", "b"])
+    }
+
+    @Test func latencyReducesConcurrencyAndRetryStaysBounded() {
+        #expect(CloudReader.timeout(for: 0) == 120)
+        #expect(CloudReader.timeout(for: 1 << 20) == 124)
+        #expect(CloudReader.timeout(for: 2 << 30) == 600)
+        let reader = CloudReader(slowAfter: 0.01)
+        let retry = CloudReader(retrying: true)
+        let paths = (0..<28).map { String($0) }
+        for queue in [reader, retry] {
+            queue.access = FakeCloudAccess(dataless: Set(paths))
+            for path in paths { _ = queue.materialize(path, size: 10) }
+        }
+        #expect(reader.concurrency == 12)
+        #expect(retry.concurrency == 2)
+        reader.access = ParallelProvider()
+        _ = reader.materialize("slow", size: 10)
+        #expect(reader.concurrency == 6)
     }
 
     @Test func repeatedFailuresSlowTheQueueAndSuccessRestoresIt() {
