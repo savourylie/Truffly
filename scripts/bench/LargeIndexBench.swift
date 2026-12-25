@@ -908,8 +908,7 @@ func runScale(_ vectors: Int, root: URL, config: Config, queryVec: [Float]) thro
             _ = try searcher.search("quarterly budget report", queryVector: queryVec, kinds: [.pdf, .doc], limit: 120, prefixLast: false)
         }
         hybDouble = try measure(warmup: config.warmup, iters: scaledIters) {
-            _ = try searcher.search("quarterly budget report", queryVector: queryVec, kinds: nil, limit: 120, prefixLast: false)
-            _ = try searcher.search("quarterly budget report", queryVector: queryVec, kinds: [.pdf, .doc], limit: 120, prefixLast: false)
+            _ = try searcher.searchWithCounts("quarterly budget report", queryVector: queryVec, kinds: [.pdf, .doc], limit: 120, prefixLast: false)
         }
         semOnly = try measure(warmup: config.warmup, iters: scaledIters) {
             _ = try searcher.search("zzzznonexistentword", queryVector: queryVec, limit: 40, prefixLast: false)

@@ -273,6 +273,73 @@ import WinSDK
         #expect(rest["done"] == 5)
         #expect(try store.pendingCount() == 0)
     }
+
+    @Test func searchWithCountsMatchesSeparateSearchesAndExactCoverage() throws {
+        let indexDir = folder.appendingPathComponent("counts-index")
+        let store = try IndexStore(directory: indexDir)
+        let dim = Vectors.dimension
+        func unit(_ first: Float, _ second: Float) -> [Float] {
+            var v = [Float](repeating: 0, count: dim)
+            v[0] = first; v[1] = second
+            let n = (v[0] * v[0] + v[1] * v[1]).squareRoot()
+            v[0] /= n; v[1] /= n
+            return v
+        }
+        // Populate >= 25 text vectors and 2 image vectors to exercise modality means and small-group fallback.
+        let query = unit(1, 0)
+        for i in 0..<25 {
+            let id = try store.insert(Candidate(path: "/docs/doc_\(i).pdf", kind: .pdf, size: 100, mtime: Double(i),
+                                                inode: UInt64(100 + i), device: 1))
+            let body: String
+            let vec: [Float]
+            if i == 0 {
+                body = "quarterly budget report summary"
+                vec = unit(0.95, 0.3)
+            } else if i == 1 {
+                body = "budget running notes" // Porter stemming test: "running" matches "run"
+                vec = unit(0.55, 0.83)
+            } else {
+                body = "misc filler entry \(i)"
+                vec = unit(0.05, 0.99)
+            }
+            try store.addSegment(file: id, kind: .page, modality: .text, loc: 1, excerpt: body, text: body, vector: vec)
+            try store.finish(id, state: "done")
+        }
+        let imgID = try store.insert(Candidate(path: "/photos/budget.jpg", kind: .image, size: 100, mtime: 50,
+                                               inode: 500, device: 1))
+        try store.addSegment(file: imgID, kind: .image, modality: .image, vector: unit(0.99, 0.1))
+        try store.finish(imgID, state: "done")
+        let noteID = try store.insert(Candidate(path: "/notes/quarterly.md", kind: .doc, size: 100, mtime: 60,
+                                                inode: 501, device: 1))
+        try store.addSegment(file: noteID, kind: .chunk, modality: .text, loc: 1, excerpt: "quarterly budget",
+                             text: "quarterly budget", vector: unit(0.35, 0.93))
+        try store.finish(noteID, state: "done")
+
+        let searcher = try Searcher(store: store, loadVectors: false)
+        let snapshot = try Searcher.loadSnapshot(directory: indexDir)
+        searcher.apply(snapshot)
+        #expect(searcher.vectorsLoaded)
+        #expect(searcher.vectorCount == 27)
+
+        // Compare searchWithCounts against unfiltered + filtered `search`.
+        let unfiltered = try searcher.search("quarterly budget", queryVector: query, kinds: nil, limit: 20)
+        let filteredPDF = try searcher.search("quarterly budget", queryVector: query, kinds: [.pdf], limit: 20)
+        let combined = try searcher.searchWithCounts("quarterly budget", queryVector: query, kinds: [.pdf], limit: 20)
+        #expect(combined.hits.map(\.path) == filteredPDF.map(\.path))
+        var expectedCounts: [FileKind: Int] = [:]
+        for hit in unfiltered.prefix(Searcher.strongCount(unfiltered)) {
+            expectedCounts[hit.kind, default: 0] += 1
+        }
+        #expect(combined.counts == expectedCounts)
+        // Verify keyword snippets retain « » highlights from the subquery.
+        #expect(combined.hits.contains { $0.excerpt?.contains("«") == true })
+        // Verify Porter-stemming coverage works inside the in-memory FTS5 table.
+        let stemmed = try searcher.search("run budget", queryVector: nil, limit: 10)
+        #expect(stemmed.contains { $0.path == "/docs/doc_1.pdf" })
+        // Verify cancellation aborts cleanly.
+        let cancelled = try searcher.search("quarterly budget", queryVector: query, limit: 20, isCancelled: { true })
+        #expect(cancelled.isEmpty)
+    }
 }
 
 /// Sets an environment variable of this process, or removes it (nil).

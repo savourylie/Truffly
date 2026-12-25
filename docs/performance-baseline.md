@@ -110,11 +110,7 @@ Raw JSON output from this run: `build.noindex/bench/baseline.json` (gitignored u
 **HNSW is not warranted yet.** Exact brute-force vector search over 1,000,000 vectors already projects down to **~23 ms** (from 190.6 ms) with just three localized, exact-recall changes: parallelizing `score()`, single-pass zero-alloc `meaning()`, and threshold-filtering `best`.
 
 1. **Phase 3.2.2 — Memory, SQLite & Reload:** ✅ Done (results below)
-2. **Phase 3.2.3 — Search Latency:**
-   - Fix **FTS5 BM25 latency** first (`AND`-first with `OR` fallback, defer `snippet()` until after top-100 file deduplication, evaluate cached coverage/FTS query shapes).
-   - Parallelize `score()` (4–8 workers) + single-pass zero-alloc `meaning()` + threshold-filtered `best` dictionary.
-   - Remove the `SearchWindow` double-scan when a kind filter is active (compute counts + filtered list in one pass).
-   - Add true request generation cancellation/coalescing on `searchQueue` and decouple `prewarm()` vector reload from keystroke keyword queries.
+2. **Phase 3.2.3 — Search Latency:** ✅ Done (results below)
 3. **Phase 3.2.4 — Smart Resource Management:**
    - Layer macOS memory-pressure events, active-search deprioritization of background helper, and thermal/battery throttling on top of `PowerPolicy`.
 4. **Phase 3.2.5 — Performance Modes (`Light` / `Balanced` / `Performance`):**
@@ -149,3 +145,42 @@ Raw JSON output: `build.noindex/bench/phase-3.2.2.json` (`--iters 10 --skip-micr
   - `CloudThumbnails.scan()` → `SEARCH files USING INTEGER PRIMARY KEY (rowid>?)` (no temp B-tree sort)
 - **Verification:** `DigUpKitTests` **153 / 153**, `LlamaRuntimeTests` **7 / 7**, `./build.sh`, and `scripts/check-truffly.sh` passed.
 - Search latency (`multi`, `common`, `semOnly`, `2xWin`) is intentionally unchanged and queued for **Phase 3.2.3**.
+
+## Phase 3.2.3 results (December 25, 2026)
+
+Raw JSON output: `build.noindex/bench/phase-3.2.3.json` (`--iters 15 --skip-micro`).
+
+### Changes implemented
+
+- **Parallel vector scoring (`VectorStorage`, `Searcher`):** Added per-worker scratch blocks inside the anonymous `mmap` region (`min(8, max(2, activeProcessorCount / 2))` workers when `rows >= 32,768`; untouched pages stay unallocated until queried) and ran `vImageConvert_Planar16FtoPlanarF` + `vDSP_mmul` in parallel via `DispatchQueue.concurrentPerform`. Exact `float16 -> float32` math and ranking preserved.
+- **Single-pass `meaningScale` & threshold-filtered `best` (`Searcher`):** Replaced the two `[Double]` allocations (16 MiB per query at 1M) with single-pass Welford per-modality statistics, hashed only rows passing `zGate` into `best`, and added `fillBest()` over `segments_file` for the <= 100 keyword-matched files whose best segment sat below `zGate` (preserving `max(z, 0)` fusion scores identically).
+- **FTS5 subquery, coverage & batched hydration (`Searcher`):**
+  - Ranked and computed `snippet()` inside the FTS5 subquery before joining `segments`, avoiding random B-tree lookups across hundreds of thousands of non-top postings (empirical 500k test: 350.4 ms -> 189.5 ms). Note: `ORDER BY bm25(fts, 3.0, 1.0)` beat `ORDER BY rank` (186.5 ms vs 263.0 ms at 500k), so explicit `bm25` was kept.
+  - Skipped redundant coverage queries for single-term queries (`patterns.count == 1`).
+  - For multi-term queries, evaluated exact per-file coverage inside an in-memory SQLite FTS5 table using the identical `IndexStore.tokenizer` (falling back to a segments-driven `CROSS JOIN` when candidate files exceed 4,000 segments). Empirical 500k test: 416.9 ms -> 7.0 ms with identical Porter-stemming results.
+  - Batched final hit `files` and `segments` metadata lookups into 2 `IN (...)` queries instead of `2 * limit` prepares.
+- **Single-pass `SearchWindow` counts (`Searcher`, `Engine`, `SearchWindow`):** Added `searchWithCounts(...)` so filtered searches compute both per-kind strong counts and filtered top `limit` hits in a single vector + FTS5 scan.
+- **Non-blocking `prewarm()`, coalescing & LRU cache (`Engine`, `SearchPanel`, `SearchService`):**
+  - Loaded `VectorSnapshot` on a dedicated `preloadQueue` connection and swapped it onto `searchQueue` with `loadGeneration` fencing so `prewarm()` never blocks keystroke keyword search.
+  - Stored and cancelled `wordsTask` in `SearchPanel` alongside `meaningTask`, and added separate keyword/meaning request coalescing (`isCancelled`) inside `Engine` and `Searcher`.
+  - Upgraded `QueryVectorCache` and `SearchService.vectorCache` from FIFO/clear-all to LRU eviction (limit 256).
+
+### Before vs after (p50 ms)
+
+| Metric | 10k | 100k | 500k | 1M | 1M speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Keyword: rare ID | 0.1 → **0.1** | 0.3 → **0.1** | 0.5 → **0.2** | 2.2 → **0.7** | **3.1×** |
+| Keyword: common word (`report`) | 23.4 → **19.9** | 85.3 → **50.8** | 458.7 → **209.5** | 1,422.6 → **645.6** | **2.2×** |
+| Keyword: prefix (`quart`) | 23.9 → **20.6** | 91.1 → **55.8** | 475.3 → **215.0** | 1,424.3 → **520.0** | **2.7×** |
+| Keyword: 3 common words | 37.4 → 47.8 | 162.2 → **107.9** | 878.1 → **358.8** | 2,554.7 → **792.7** | **3.2×** |
+| Keyword: Chinese (`報表`) | 5.0 → **3.8** | 23.5 → **18.8** | 73.0 → **39.3** | 179.8 → **75.6** | **2.4×** |
+| Hybrid: semantic-only (no FTS) | 2.4 → **1.1** | 18.9 → **4.5** | 90.9 → **14.2** | 190.6 → **29.0** | **6.6×** |
+| Hybrid: rare ID | 2.6 → **1.3** | 19.0 → **5.8** | 91.2 → **15.2** | 187.7 → **28.6** | **6.6×** |
+| Hybrid: common multi (`limit: 40`) | 38.6 → 49.5 | 176.8 → **112.1** | 973.0 → **365.0** | 2,711.3 → **768.4** | **3.5×** |
+| Hybrid: kind filter (`limit: 120`) | 40.8 → 56.6 | 177.1 → **124.2** | 961.9 → **363.9** | 2,704.8 → **803.4** | **3.4×** |
+| `SearchWindow` filtered (`searchWithCounts`) | 82.3 → **57.1** | 359.6 → **124.7** | 1,918.9 → **377.1** | 5,662.3 → **802.7** | **7.1×** |
+
+- **Exact 1M-vector semantic search is now 29.0 ms** (500k: **14.2 ms**, 100k: **4.5 ms**), confirming HNSW is unnecessary for Apple Silicon libraries at this scale.
+- At **10k**, creating the per-query `:memory:` FTS5 table adds ~10 ms overhead on the 3-word synthetic query (`37.4 -> 47.8 ms`), while paying back 54–1,762 ms at 100k–1M.
+- Remaining latency on the worst-case synthetic 3-common-word query at 1M (~739 ms of 768 ms) is purely SQLite FTS5 BM25 ranking over > 55% of the entire 1.25M-row corpus; typical real-world terms with lower posting density will finish far below the 200 ms target.
+- **Verification:** `DigUpKitTests` **154 / 154** (including `searchWithCountsMatchesSeparateSearchesAndExactCoverage`), `LlamaRuntimeTests` **7 / 7**, `./build.sh`, and `scripts/check-truffly.sh` passed.

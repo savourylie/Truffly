@@ -96,6 +96,7 @@ nonisolated final class Engine: @unchecked Sendable {
     let vectorIdleSeconds: Double
     private let indexQueue = DispatchQueue(label: "Truffly.index", qos: .utility)
     private let searchQueue = DispatchQueue(label: "Truffly.search", qos: .userInitiated)
+    private let preloadQueue = DispatchQueue(label: "Truffly.preload", qos: .utility)
     private let encoderQueue = DispatchQueue(label: "Truffly.encoder", qos: .userInitiated)
 
     private let watchQueue = DispatchQueue(label: "Truffly.watch", qos: .utility)
@@ -175,6 +176,10 @@ nonisolated final class Engine: @unchecked Sendable {
 
     // Any thread, under `lock`: the newest text typed, so embed-ahead requests that went stale are skipped.
     private var newestTyped: String?
+    private var loadGeneration: UInt64 = 0
+    private var preloadInFlight = false
+    private var newestKeywordID: UInt64 = 0
+    private var newestMeaningID: UInt64 = 0
 
     // Any thread, under `lock`
     private let lock = NSLock()
@@ -240,6 +245,7 @@ nonisolated final class Engine: @unchecked Sendable {
     // searchQueue only
     @discardableResult
     private func releaseVectorsIfLoaded() -> Bool {
+        lock.withLock { loadGeneration &+= 1 }
         vectorIdleExit?.cancel()
         vectorIdleExit = nil
         let hadMain = searcher?.vectorsLoaded == true
@@ -950,11 +956,26 @@ nonisolated final class Engine: @unchecked Sendable {
     /// shows while the query encoder starts. Files that are gone (deleted since the last sync, or on a drive that's
     /// unplugged) are left out.
     /// `code`: the code index (its own folders), never anything else.
+    /// `coalesce`: drops superseded searches of the same track (keyword vs meaning) while typing rapidly.
     func search(_ text: String, vector: QueryVector?, prefixLast: Bool, kinds: Set<FileKind>? = nil,
-                limit: Int = 40, code: Bool = false) async -> [SearchHit] {
-        if code { return await searchCode(text, vector: vector, prefixLast: prefixLast, limit: limit) }
+                limit: Int = 40, code: Bool = false, coalesce: Bool = false) async -> [SearchHit] {
+        let isMeaning = vector != nil
+        let requestID: UInt64 = coalesce ? lock.withLock {
+            if isMeaning { newestMeaningID &+= 1; return newestMeaningID }
+            newestKeywordID &+= 1; return newestKeywordID
+        } : 0
+        let isStale: @Sendable () -> Bool = { [weak self] in
+            guard coalesce, let self else { return false }
+            return self.lock.withLock {
+                isMeaning ? self.newestMeaningID != requestID : self.newestKeywordID != requestID
+            }
+        }
+        if code {
+            return await searchCode(text, vector: vector, prefixLast: prefixLast, limit: limit, isStale: isStale)
+        }
         return await withCheckedContinuation { continuation in
             searchQueue.async { [self] in
+                if isStale() { return continuation.resume(returning: []) }
                 var values = vector?.values
                 if let vector, let indexed = searcher?.vectorSource, indexed != vector.source {
                     if !warnedAboutSource {
@@ -964,11 +985,9 @@ nonisolated final class Engine: @unchecked Sendable {
                     values = nil
                 }
                 let hits = try? searcher?.search(text, queryVector: values, kinds: kinds, limit: limit,
-                                                 prefixLast: prefixLast)
+                                                 prefixLast: prefixLast, isCancelled: isStale)
                 if searcher?.vectorsLoaded == true { scheduleVectorRelease() }
-                // Only files that are searched (`FolderSelection`'s rule, as the crawler walks them) and of types not
-                // skipped: a removed folder's rows (or a newly skipped type's) can outlive it until a helper syncs
-                // (indexing was paused, or the app quit first).
+                if isStale() { return continuation.resume(returning: []) }
                 let (chosen, excluded, types): ([URL], [URL], Set<String>) = lock.withLock {
                     (self.roots, self.excluded, Set(self.excludedTypes))
                 }
@@ -982,15 +1001,63 @@ nonisolated final class Engine: @unchecked Sendable {
         }
     }
 
-    private func searchCode(_ text: String, vector: QueryVector?, prefixLast: Bool, limit: Int) async -> [SearchHit] {
+    /// Single-pass search returning both the filtered hits and strong-match counts per `FileKind` across all kinds.
+    func searchWithCounts(_ text: String, vector: QueryVector?, prefixLast: Bool, kinds: Set<FileKind>? = nil,
+                          limit: Int = 120, coalesce: Bool = false) async -> (hits: [SearchHit], counts: [FileKind: Int]) {
+        let isMeaning = vector != nil
+        let requestID: UInt64 = coalesce ? lock.withLock {
+            if isMeaning { newestMeaningID &+= 1; return newestMeaningID }
+            newestKeywordID &+= 1; return newestKeywordID
+        } : 0
+        let isStale: @Sendable () -> Bool = { [weak self] in
+            guard coalesce, let self else { return false }
+            return self.lock.withLock {
+                isMeaning ? self.newestMeaningID != requestID : self.newestKeywordID != requestID
+            }
+        }
+        return await withCheckedContinuation { continuation in
+            searchQueue.async { [self] in
+                if isStale() { return continuation.resume(returning: ([], [:])) }
+                var values = vector?.values
+                if let vector, let indexed = searcher?.vectorSource, indexed != vector.source {
+                    if !warnedAboutSource {
+                        log("meaning search is off: the index was built with \(indexed), the encoder is \(vector.source)")
+                        warnedAboutSource = true
+                    }
+                    values = nil
+                }
+                let result: (hits: [SearchHit], counts: [FileKind: Int]) =
+                    (try? searcher?.searchWithCounts(text, queryVector: values, kinds: kinds, limit: limit,
+                                                     prefixLast: prefixLast, isCancelled: isStale)) ?? ([], [:])
+                if searcher?.vectorsLoaded == true { scheduleVectorRelease() }
+                if isStale() { return continuation.resume(returning: ([], [:])) }
+                let (chosen, excluded, types): ([URL], [URL], Set<String>) = lock.withLock {
+                    (self.roots, self.excluded, Set(self.excludedTypes))
+                }
+                let folders = chosen.map(\.path), skipped = excluded.map(\.path)
+                let filtered = result.hits.filter { hit in
+                    FolderSelection.isSearched(hit.path, folders: folders, skipped: skipped)
+                        && !types.contains((hit.path as NSString).pathExtension.lowercased())
+                        && FileManager.default.fileExists(atPath: hit.path)
+                }
+                continuation.resume(returning: (filtered, result.counts))
+            }
+        }
+    }
+
+    private func searchCode(_ text: String, vector: QueryVector?, prefixLast: Bool, limit: Int,
+                            isStale: @escaping @Sendable () -> Bool) async -> [SearchHit] {
         await withCheckedContinuation { continuation in
             searchQueue.async { [self] in
+                if isStale() { return continuation.resume(returning: []) }
                 let (roots, skipped) = lock.withLock { (codeRoots.map(\.path), codeExcluded.map(\.path)) }
                 guard !roots.isEmpty, let codeSearcher else { return continuation.resume(returning: []) }
                 var values = vector?.values
                 if let vector, let indexed = codeSearcher.vectorSource, indexed != vector.source { values = nil }
-                let hits = (try? codeSearcher.search(text, queryVector: values, limit: limit, prefixLast: prefixLast)) ?? []
+                let hits = (try? codeSearcher.search(text, queryVector: values, limit: limit, prefixLast: prefixLast,
+                                                     isCancelled: isStale)) ?? []
                 if codeSearcher.vectorsLoaded { scheduleVectorRelease() }
+                if isStale() { return continuation.resume(returning: []) }
                 continuation.resume(returning: hits.filter { hit in
                     FolderSelection.isSearched(hit.path, folders: roots, skipped: skipped)
                         && FileManager.default.fileExists(atPath: hit.path)
@@ -1077,8 +1144,8 @@ nonisolated final class Engine: @unchecked Sendable {
 
     // MARK: Query encoder
 
-    /// Gets meaning search ready as the panel opens: starts the query encoder (~0.35 s cold) and loads the vectors,
-    /// in parallel, so both are usually done by the time you've typed a few words.
+    /// Gets meaning search ready as the panel opens: starts the query encoder (~0.35 s cold) and loads the vectors
+    /// on a dedicated background connection so keyword-only typing on `searchQueue` is never blocked by vector loading.
     func prewarm() {
         encoderQueue.async { [self] in
             encoderFailed = false   // opening the panel is a fresh chance
@@ -1090,13 +1157,32 @@ nonisolated final class Engine: @unchecked Sendable {
                 scheduleVectorRelease()
                 return
             }
-            let started = Date()
-            do {
-                try searcher.reload()
-                scheduleVectorRelease()
-                log("engine: \(searcher.vectorCount) vectors loaded in \(ms(since: started))")
-            } catch {
-                log("can't load vectors: \(error)")
+            let generation: UInt64? = lock.withLock {
+                guard !preloadInFlight else { return nil }
+                preloadInFlight = true
+                return loadGeneration
+            }
+            guard let generation else { return }
+            let directory = indexDirectory
+            preloadQueue.async { [weak self] in
+                let started = Date()
+                let result = Result { try Searcher.loadSnapshot(directory: directory) }
+                guard let self else { return }
+                self.searchQueue.async { [self] in
+                    let stillWanted = self.lock.withLock {
+                        self.preloadInFlight = false
+                        return self.loadGeneration == generation
+                    }
+                    guard stillWanted, let searcher = self.searcher, !searcher.vectorsLoaded else { return }
+                    switch result {
+                    case .success(let snapshot):
+                        searcher.apply(snapshot)
+                        self.scheduleVectorRelease()
+                        log("engine: \(searcher.vectorCount) vectors loaded in \(ms(since: started))")
+                    case .failure(let error):
+                        log("can't load vectors: \(error)")
+                    }
+                }
             }
         }
     }
@@ -1122,7 +1208,7 @@ nonisolated final class Engine: @unchecked Sendable {
         let key = Self.cacheKey(text, code: code)
         return await withCheckedContinuation { continuation in
             encoderQueue.async { [self] in
-                if vectorCache[key] == nil, let newest = lock.withLock({ newestTyped }), newest != key {
+                if vectorCache.value(for: key) == nil, let newest = lock.withLock({ newestTyped }), newest != key {
                     return continuation.resume(returning: nil)
                 }
                 continuation.resume(returning: vector(for: text, code: code))
@@ -1132,13 +1218,13 @@ nonisolated final class Engine: @unchecked Sendable {
 
     private func vector(for text: String, code: Bool) -> QueryVector? {
         let key = Self.cacheKey(text, code: code)
-        if let cached = vectorCache[key] { return cached }
+        if let cached = vectorCache.value(for: key) { return cached }
         guard let worker = runningEncoder() else { return nil }
         defer { scheduleIdleExit() }
         do {
             let values = try worker.embedTexts([code ? Prompts.codeQuery(text) : Prompts.query(text)]).first ?? []
             let vector = QueryVector(values: values, source: worker.info.vectorSource)
-            vectorCache[key] = vector
+            vectorCache.set(vector, for: key)
             return vector
         } catch {
             log("encoder: \(error)")
@@ -1211,13 +1297,23 @@ nonisolated struct QueryVectorCache {
         self.limit = limit
     }
 
-    subscript(text: String) -> Engine.QueryVector? {
-        get { vectors[text] }
-        set {
-            guard let newValue else { return }
-            if vectors.updateValue(newValue, forKey: text) == nil { order.append(text) }
-            if order.count > limit { vectors[order.removeFirst()] = nil }
+    /// Recent query vectors by text (LRU): retyping or going back to an earlier query costs nothing.
+    mutating func value(for text: String) -> Engine.QueryVector? {
+        guard let value = vectors[text] else { return nil }
+        if let idx = order.firstIndex(of: text), idx != order.count - 1 {
+            order.remove(at: idx)
+            order.append(text)
         }
+        return value
+    }
+
+    mutating func set(_ value: Engine.QueryVector, for text: String) {
+        if let idx = order.firstIndex(of: text) {
+            order.remove(at: idx)
+        }
+        vectors[text] = value
+        order.append(text)
+        if order.count > limit { vectors[order.removeFirst()] = nil }
     }
 
     mutating func removeAll() {

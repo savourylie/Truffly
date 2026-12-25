@@ -53,6 +53,7 @@ final class SearchPanelController {
     @ObservationIgnored private var generation = 0
     /// The generation whose final (meaning) results are showing; late keyword results must not replace them.
     @ObservationIgnored private var finalGeneration = -1
+    @ObservationIgnored private var wordsTask: Task<Void, Never>?
     @ObservationIgnored private var meaningTask: Task<Void, Never>?
     @ObservationIgnored private var keyMonitor: Any?
     @ObservationIgnored private var mouseMonitor: Any?
@@ -181,6 +182,7 @@ final class SearchPanelController {
         let current = generation
         typedAt = Date()
         navigated = false
+        wordsTask?.cancel()
         meaningTask?.cancel()
         let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let codeText = CodeQuery.text(of: typed)
@@ -203,10 +205,10 @@ final class SearchPanelController {
             return
         }
         // Words now. The last word is probably half-typed, so it matches as a prefix.
-        Task {
+        wordsTask = Task {
             let started = Date()
-            let hits = await engine.search(text, vector: nil, prefixLast: true, code: code)
-            guard current == generation, finalGeneration != current else { return }
+            let hits = await engine.search(text, vector: nil, prefixLast: true, code: code, coalesce: true)
+            guard !Task.isCancelled, current == generation, finalGeneration != current else { return }
             show(hits, query: text, phase: .words)
             log("search \"\(typed)\": words \(hits.count) hits in \(ms(since: started))")
         }
@@ -219,7 +221,7 @@ final class SearchPanelController {
             let vector = await engine.embedQuery(text, code: code)
             guard !Task.isCancelled, current == generation else { return }
             let searchStarted = Date()
-            let hits = await engine.search(text, vector: vector, prefixLast: false, code: code)
+            let hits = await engine.search(text, vector: vector, prefixLast: false, code: code, coalesce: true)
             let searched = Date()
             try? await Task.sleep(until: showAt, tolerance: .milliseconds(1), clock: .continuous)
             guard !Task.isCancelled, current == generation else { return }
