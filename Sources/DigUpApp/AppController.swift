@@ -29,8 +29,8 @@ final class AppController {
         let model = AppModel(settings: settings, download: download)
         var engineRef: Engine?
         weak var owner: AppController?
-        let power = PowerPolicy(indexOnBattery: settings.indexOnBattery) { blocker in
-            engineRef?.setBackfillBlocker(blocker)
+        let power = PowerPolicy(indexOnBattery: settings.indexOnBattery) { signals in
+            engineRef?.setPowerSignals(signals)
         }
         log("power: \(PowerPolicy.onACPower() ? "AC" : "battery"), backfill \(power.blocker.map { "waits (\($0))" } ?? "may run")")
         let schedule = IndexSchedule(hours: settings.indexHoursOn ? settings.indexHours : nil) { until in
@@ -39,7 +39,7 @@ final class AppController {
         if let until = schedule.waitsUntil {
             log("schedule: indexing waits until \(until.formatted(date: .omitted, time: .shortened))")
         }
-        let engine = Engine(settings: settings, backfillBlocker: power.blocker,
+        let engine = Engine(settings: settings, resourceSignals: power.signals,
                             heldUntil: schedule.waitsUntil) { status in
             let before = model.statusLine
             model.status = status

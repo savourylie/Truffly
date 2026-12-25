@@ -144,7 +144,11 @@ nonisolated final class Engine: @unchecked Sendable {
     // Any thread, under `lock`
     private var paused = false
     private var heldUntil: Date?
-    private var backfillBlocker: String?
+    private var resourceSignals: ResourceSignals
+    private var activeDecision: ResourceDecision
+    private var searchPanelOpen = false
+    private var searchPulseActive = false
+    private var searchPulseExit: DispatchWorkItem?
     private var roots: [URL]
     private var excluded: [URL]
     private var excludedTypes: [String]
@@ -187,8 +191,8 @@ nonisolated final class Engine: @unchecked Sendable {
     private var statusPostPending = false
     private let onStatus: @MainActor @Sendable (EngineStatus) -> Void
 
-    /// `backfillBlocker`: why the first full pass has to wait (see `PowerPolicy`), or nil.
-    init(settings: AppSettings, backfillBlocker: String?, heldUntil: Date?,
+    /// `resourceSignals`: initial power/thermal/Low Power Mode state from `PowerPolicy`.
+    init(settings: AppSettings, resourceSignals: ResourceSignals, heldUntil: Date?,
          onStatus: @escaping @MainActor @Sendable (EngineStatus) -> Void) {
         indexDirectory = settings.indexDirectory
         modelsDirectory = settings.modelsDirectory
@@ -202,25 +206,35 @@ nonisolated final class Engine: @unchecked Sendable {
         codeExcluded = settings.codeExcluded
         codeQuietSeconds = settings.codeQuietSeconds
         pruneWanted = !settings.roots.isEmpty
-        self.backfillBlocker = backfillBlocker
+        self.resourceSignals = resourceSignals
+        activeDecision = ResourcePolicy.evaluate(resourceSignals)
         self.heldUntil = heldUntil
         self.onStatus = onStatus
-        status.waitingFor = backfillBlocker
+        status.waitingFor = activeDecision.backfillBlocker
         status.heldUntil = heldUntil
         installMemoryPressureHandler()
     }
 
     deinit {
         memoryPressure?.cancel()
+        searchPulseExit?.cancel()
     }
 
-    /// Releases disposable caches and in-memory vectors under system memory pressure. Critical pressure also stops
-    /// the warm query encoder so the OS can reclaim its ~0.25 GB immediately.
+    /// Responds to macOS memory pressure events (`.normal`, `.warning`, `.critical`):
+    /// - `.warning` clears disposable caches, releases loaded vectors, pauses backfill, and throttles helper work.
+    /// - `.critical` also stops the warm query encoder and asks the indexing helper to exit immediately.
+    /// - `.normal` clears the memory pressure signal so paused backfill can resume.
     private func installMemoryPressureHandler() {
-        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: searchQueue)
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: searchQueue)
         source.setEventHandler { [weak self] in
             guard let self else { return }
-            let critical = self.memoryPressure?.data.contains(.critical) == true
+            let flags = self.memoryPressure?.data ?? []
+            let level: MemoryLevel = flags.contains(.critical) ? .critical : (flags.contains(.warning) ? .warning : .normal)
+            if level == .normal {
+                self.setMemoryPressure(.normal)
+                return
+            }
+            let critical = level == .critical
             let released = self.releaseVectorsIfLoaded()
             DispatchQueue.main.async {
                 Thumbnails.shared.clear()
@@ -233,9 +247,10 @@ nonisolated final class Engine: @unchecked Sendable {
                     self.vectorCache.removeAll()
                 }
             }
+            self.setMemoryPressure(level)
             if released || critical {
                 log("memory pressure (\(critical ? "critical" : "warning")): released caches"
-                    + (released ? " and vectors" : "") + (critical ? " and encoder" : ""))
+                    + (released ? " and vectors" : "") + (critical ? ", encoder and helper" : ""))
             }
         }
         source.resume()
@@ -585,10 +600,11 @@ nonisolated final class Engine: @unchecked Sendable {
     /// 50 new files on any power source, then the backfill if the power policy allows; it exits a minute after
     /// its last file. Before the model has downloaded it only syncs (file names become searchable) and exits.
     private func startHelper() {
-        let (roots, excluded, types, paused, backfill, fetchCloud): ([URL], [URL], [String], Bool, Bool, Bool)
+        let (roots, excluded, types, paused, backfill, throttleMs, fetchCloud): ([URL], [URL], [String], Bool, Bool, Int, Bool)
             = lock.withLock {
-                (self.roots, self.excluded, self.excludedTypes, self.paused || heldUntil != nil, backfillBlocker == nil,
-                 self.fetchCloud)
+                (self.roots, self.excluded, self.excludedTypes,
+                 self.paused || heldUntil != nil || activeDecision.stopHelper,
+                 activeDecision.backfillBlocker == nil, activeDecision.throttleMs, self.fetchCloud)
             }
         let (codeRoots, codeExcluded) = lock.withLock { (self.codeRoots, self.codeExcluded) }
         guard helper == nil, !paused else {
@@ -607,6 +623,7 @@ nonisolated final class Engine: @unchecked Sendable {
         process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/truffly")
         var arguments = ["index-service", "--index", indexDirectory.path]
         if backfill { arguments.append("--backfill") }
+        if throttleMs > 0 { arguments += ["--throttle-ms", String(throttleMs)] }
         if pruneWanted { arguments.append("--prune") }
         for folder in excluded { arguments += ["--exclude", folder.path] }
         for type in types { arguments += ["--exclude-ext", type] }
@@ -928,14 +945,76 @@ nonisolated final class Engine: @unchecked Sendable {
         }
     }
 
-    /// From `PowerPolicy`: why the backfill has to wait now, or nil when it may run.
-    func setBackfillBlocker(_ reason: String?) {
-        lock.withLock { backfillBlocker = reason }
-        update { $0.waitingFor = reason }
+    /// From `PowerPolicy`: power source, thermal state, or Low Power Mode changed.
+    func setPowerSignals(_ signals: ResourceSignals) {
+        updateResourceSignals {
+            $0.isLowPowerMode = signals.isLowPowerMode
+            $0.thermal = signals.thermal
+            $0.onACPower = signals.onACPower
+            $0.indexOnBattery = signals.indexOnBattery
+        }
+    }
+
+    /// Updates memory pressure state from `DispatchSourceMemoryPressure`.
+    private func setMemoryPressure(_ level: MemoryLevel) {
+        updateResourceSignals { $0.memory = level }
+    }
+
+    /// Keeps background indexing yielded while the search panel is open.
+    func setSearchActive(_ active: Bool) {
+        updateResourceSignals { signals in
+            searchPanelOpen = active
+            signals.searchActive = searchPanelOpen || searchPulseActive
+        }
+    }
+
+    /// Briefly yields background indexing after a search runs (covers `SearchWindow` queries without polling).
+    private func pulseSearchActivity() {
+        lock.withLock {
+            searchPulseExit?.cancel()
+            let exit = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.updateResourceSignals { signals in
+                    self.searchPulseActive = false
+                    signals.searchActive = self.searchPanelOpen
+                }
+            }
+            searchPulseExit = exit
+            indexQueue.asyncAfter(deadline: .now() + 2.0, execute: exit)
+        }
+        updateResourceSignals { signals in
+            searchPulseActive = true
+            signals.searchActive = true
+        }
+    }
+
+    private func updateResourceSignals(_ mutate: (inout ResourceSignals) -> Void) {
+        let change: (previous: ResourceDecision, current: ResourceDecision)? = lock.withLock {
+            let previous = activeDecision
+            mutate(&resourceSignals)
+            let current = ResourcePolicy.evaluate(resourceSignals)
+            guard current != previous else { return nil }
+            activeDecision = current
+            return (previous, current)
+        }
+        guard let (previous, current) = change else { return }
+        if current.backfillBlocker != previous.backfillBlocker {
+            update { $0.waitingFor = current.backfillBlocker }
+        }
         indexQueue.async { [self] in
+            if current.stopHelper {
+                if helper != nil { stopHelper() }
+                return
+            }
             if helper != nil {
-                send(reason == nil ? "backfill on" : "backfill off")
-            } else if reason == nil {
+                if current.backfillBlocker != previous.backfillBlocker {
+                    send(current.backfillBlocker == nil ? "backfill on" : "backfill off")
+                }
+                if current.throttleMs != previous.throttleMs {
+                    send("throttle \(current.throttleMs)")
+                }
+            } else if (previous.backfillBlocker != nil && current.backfillBlocker == nil)
+                        || (previous.stopHelper && !current.stopHelper) {
                 startHelper()
             }
         }
@@ -959,6 +1038,7 @@ nonisolated final class Engine: @unchecked Sendable {
     /// `coalesce`: drops superseded searches of the same track (keyword vs meaning) while typing rapidly.
     func search(_ text: String, vector: QueryVector?, prefixLast: Bool, kinds: Set<FileKind>? = nil,
                 limit: Int = 40, code: Bool = false, coalesce: Bool = false) async -> [SearchHit] {
+        pulseSearchActivity()
         let isMeaning = vector != nil
         let requestID: UInt64 = coalesce ? lock.withLock {
             if isMeaning { newestMeaningID &+= 1; return newestMeaningID }
@@ -1004,6 +1084,7 @@ nonisolated final class Engine: @unchecked Sendable {
     /// Single-pass search returning both the filtered hits and strong-match counts per `FileKind` across all kinds.
     func searchWithCounts(_ text: String, vector: QueryVector?, prefixLast: Bool, kinds: Set<FileKind>? = nil,
                           limit: Int = 120, coalesce: Bool = false) async -> (hits: [SearchHit], counts: [FileKind: Int]) {
+        pulseSearchActivity()
         let isMeaning = vector != nil
         let requestID: UInt64 = coalesce ? lock.withLock {
             if isMeaning { newestMeaningID &+= 1; return newestMeaningID }
