@@ -1,3 +1,11 @@
+# Truffly
+
+Independent macOS development fork of [DigUp](https://github.com/ARahim3/DigUp), based on bac411d. MIT license. No public binaries or automatic updates yet.
+
+Build with `./build.sh` and open `build.noindex/Truffly.app`. See [the migration plan](docs/truffly-independence.md).
+
+## Original DigUp documentation (upstream downloads only)
+
 <p align="center"><img src="docs/logo.png" width="96" alt=""></p>
 
 <h1 align="center">DigUp</h1>
