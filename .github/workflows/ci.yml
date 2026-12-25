@@ -31,7 +31,34 @@ jobs:
       - name: Build
         run: swift build -c release
       - name: Test
-        run: swift test
+        run: |
+          swift build --build-tests
+          script -q /dev/null swift test --skip-build > test.log 2>&1 &
+          tpid=$!
+          elapsed=0
+          while kill -0 "$tpid" 2>/dev/null; do
+            if [ "$elapsed" -ge 240 ]; then
+              echo "::error::swift test timed out after ${elapsed}s"
+              echo "=== Buffered test.log (last 120 lines) ==="
+              tail -n 120 test.log || true
+              echo "=== Active test processes ==="
+              pgrep -fl 'swiftpm-testing|DigUpPackageTests|xctest' || true
+              for p in $(pgrep -f 'swiftpm-testing|DigUpPackageTests|xctest' || true); do
+                echo "=== /usr/bin/sample $p ==="
+                /usr/bin/sample "$p" 1 1 2>&1 | sed -n '/Call graph:/,/Total number in stack/p' | head -n 260 || true
+              done
+              kill -9 "$tpid" $(pgrep -f 'swiftpm-testing|DigUpPackageTests|xctest' || true) 2>/dev/null || true
+              exit 1
+            fi
+            sleep 2
+            elapsed=$((elapsed + 2))
+          done
+          set +e
+          wait "$tpid"
+          status=$?
+          set -e
+          cat test.log
+          exit "$status"
 
   linux:
     runs-on: ubuntu-24.04
