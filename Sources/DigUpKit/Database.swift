@@ -38,7 +38,12 @@ public final class Database {
         }
         // Keyword search (bm25 over FTS5) spends most of its time pinning purgeable page-cache pages on macOS.
         // Mapping the file skips that path; on a 64k-vector index keystroke search is ~2× faster (issue #93).
+        // Use a 4 GiB cap on 64-bit platforms so large libraries (500k–1M+ vectors, 1.3–2.6+ GiB) stay mapped.
+        #if arch(x86_64) || arch(arm64)
+        try execute("PRAGMA mmap_size = 4294967296")
+        #else
         try execute("PRAGMA mmap_size = 1073741824")
+        #endif
     }
 
     deinit { sqlite3_close_v2(handle) }
@@ -87,6 +92,14 @@ public final class Database {
     }
 
     public var lastInsertID: Int64 { sqlite3_last_insert_rowid(handle) }
+    /// Monotonic count of row changes committed through this connection (for detecting same-connection updates).
+    public var totalChanges: Int64 { sqlite3_total_changes64(handle) }
+    /// Incremented by SQLite whenever another connection modifies the database file.
+    public var dataVersion: Int64 {
+        var version: Int64 = 0
+        try? query("PRAGMA data_version") { version = $0.int(0) }
+        return version
+    }
     var errorMessage: String { String(cString: sqlite3_errmsg(handle)) }
 }
 

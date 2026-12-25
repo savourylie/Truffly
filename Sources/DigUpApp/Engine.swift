@@ -93,6 +93,7 @@ nonisolated final class Engine: @unchecked Sendable {
     let indexDirectory: URL
     let modelsDirectory: URL
     let encoderIdleSeconds: Double
+    let vectorIdleSeconds: Double
     private let indexQueue = DispatchQueue(label: "Truffly.index", qos: .utility)
     private let searchQueue = DispatchQueue(label: "Truffly.search", qos: .userInitiated)
     private let encoderQueue = DispatchQueue(label: "Truffly.encoder", qos: .userInitiated)
@@ -119,7 +120,9 @@ nonisolated final class Engine: @unchecked Sendable {
     /// When a sync was last asked for that no helper has started yet; a helper that exits before doing it is
     /// restarted.
     private var syncWantedAt: Date?
-    private var lastSearcherRefresh = Date.distantPast
+    private var nextSearcherRefresh = Date.distantPast
+    private var nextCodeRefresh = Date.distantPast
+    private var memoryPressure: DispatchSourceMemoryPressure?
 
     /// Code search: the code index once code has been quiet this long (a file being edited changes on every save, a
     /// branch switch or a build changes many at once), or at least this often while it keeps changing.
@@ -162,6 +165,7 @@ nonisolated final class Engine: @unchecked Sendable {
     private var codeSearcher: Searcher?
     private var codeStore: IndexStore?
     private var warnedAboutSource = false
+    private var vectorIdleExit: DispatchWorkItem?
 
     // encoderQueue only
     private var encoder: EmbeddingWorker?
@@ -184,6 +188,7 @@ nonisolated final class Engine: @unchecked Sendable {
         indexDirectory = settings.indexDirectory
         modelsDirectory = settings.modelsDirectory
         encoderIdleSeconds = settings.encoderIdleSeconds
+        vectorIdleSeconds = settings.vectorIdleSeconds
         roots = settings.roots
         excluded = settings.excludedFolders
         excludedTypes = settings.excludedTypes
@@ -197,6 +202,66 @@ nonisolated final class Engine: @unchecked Sendable {
         self.onStatus = onStatus
         status.waitingFor = backfillBlocker
         status.heldUntil = heldUntil
+        installMemoryPressureHandler()
+    }
+
+    deinit {
+        memoryPressure?.cancel()
+    }
+
+    /// Releases disposable caches and in-memory vectors under system memory pressure. Critical pressure also stops
+    /// the warm query encoder so the OS can reclaim its ~0.25 GB immediately.
+    private func installMemoryPressureHandler() {
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: searchQueue)
+        source.setEventHandler { [weak self] in
+            guard let self else { return }
+            let critical = self.memoryPressure?.data.contains(.critical) == true
+            let released = self.releaseVectorsIfLoaded()
+            DispatchQueue.main.async {
+                Thumbnails.shared.clear()
+                Previews.shared.clear()
+            }
+            self.encoderQueue.async { [self] in
+                if critical {
+                    self.stopEncoder()
+                } else {
+                    self.vectorCache.removeAll()
+                }
+            }
+            if released || critical {
+                log("memory pressure (\(critical ? "critical" : "warning")): released caches"
+                    + (released ? " and vectors" : "") + (critical ? " and encoder" : ""))
+            }
+        }
+        source.resume()
+        memoryPressure = source
+    }
+
+    // searchQueue only
+    @discardableResult
+    private func releaseVectorsIfLoaded() -> Bool {
+        vectorIdleExit?.cancel()
+        vectorIdleExit = nil
+        let hadMain = searcher?.vectorsLoaded == true
+        let hadCode = codeSearcher?.vectorsLoaded == true
+        guard hadMain || hadCode else { return false }
+        searcher?.releaseVectors()
+        codeSearcher?.releaseVectors()
+        returnFreedMemory()
+        return true
+    }
+
+    // searchQueue only
+    private func scheduleVectorRelease() {
+        vectorIdleExit?.cancel()
+        let exit = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if self.releaseVectorsIfLoaded() {
+                log("vectors: idle for \(Int(self.vectorIdleSeconds)) s, released")
+            }
+        }
+        vectorIdleExit = exit
+        searchQueue.asyncAfter(deadline: .now() + vectorIdleSeconds, execute: exit)
     }
 
     // MARK: Status
@@ -795,28 +860,44 @@ nonisolated final class Engine: @unchecked Sendable {
         }
     }
 
-    /// New vectors reach the panel: reload the searcher's copy, at most every 2 s during a long pass. If the panel
-    /// hasn't been used lately the vectors aren't loaded at all, and they load fresh when it opens.
+    /// New vectors reach the panel when the DB actually changed. Refresh cadence adapts to reload cost (at least 2 s,
+    /// or 10× the previous reload duration, and at least 10 s for indexes >= 100k vectors) so a large library never
+    /// spends most of `searchQueue` reloading the same matrix during indexing.
     private func refreshSearcher(force: Bool) {
-        guard force || Date().timeIntervalSince(lastSearcherRefresh) > 2 else { return }
-        lastSearcherRefresh = Date()
+        let allowed = lock.withLock {
+            guard force || Date() >= nextSearcherRefresh else { return false }
+            nextSearcherRefresh = Date() + 2
+            return true
+        }
+        guard allowed else { return }
         searchQueue.async { [self] in
             guard let searcher, searcher.vectorsLoaded else { return }
             let started = Date()
-            try? searcher.reload()
-            log("engine: searcher reloaded, \(searcher.vectorCount) vectors in \(ms(since: started))")
+            let reloaded = (try? searcher.reloadIfChanged()) ?? false
+            let elapsed = Date().timeIntervalSince(started)
+            let wait = max(searcher.vectorCount >= 100_000 ? 10.0 : 2.0, elapsed * 10.0)
+            lock.withLock { nextSearcherRefresh = Date() + wait }
+            if reloaded {
+                log("engine: searcher reloaded, \(searcher.vectorCount) vectors in \(ms(since: started))")
+            }
         }
     }
 
-    private var lastCodeRefresh = Date.distantPast
-
     /// New code vectors reach code search, as `refreshSearcher` does for the main index.
     private func refreshCodeSearcher(force: Bool) {
-        guard force || Date().timeIntervalSince(lastCodeRefresh) > 2 else { return }
-        lastCodeRefresh = Date()
+        let allowed = lock.withLock {
+            guard force || Date() >= nextCodeRefresh else { return false }
+            nextCodeRefresh = Date() + 2
+            return true
+        }
+        guard allowed else { return }
         searchQueue.async { [self] in
             guard let codeSearcher, codeSearcher.vectorsLoaded else { return }
-            try? codeSearcher.reload()
+            let started = Date()
+            _ = try? codeSearcher.reloadIfChanged()
+            let elapsed = Date().timeIntervalSince(started)
+            let wait = max(codeSearcher.vectorCount >= 100_000 ? 10.0 : 2.0, elapsed * 10.0)
+            lock.withLock { nextCodeRefresh = Date() + wait }
         }
     }
 
@@ -884,6 +965,7 @@ nonisolated final class Engine: @unchecked Sendable {
                 }
                 let hits = try? searcher?.search(text, queryVector: values, kinds: kinds, limit: limit,
                                                  prefixLast: prefixLast)
+                if searcher?.vectorsLoaded == true { scheduleVectorRelease() }
                 // Only files that are searched (`FolderSelection`'s rule, as the crawler walks them) and of types not
                 // skipped: a removed folder's rows (or a newly skipped type's) can outlive it until a helper syncs
                 // (indexing was paused, or the app quit first).
@@ -908,6 +990,7 @@ nonisolated final class Engine: @unchecked Sendable {
                 var values = vector?.values
                 if let vector, let indexed = codeSearcher.vectorSource, indexed != vector.source { values = nil }
                 let hits = (try? codeSearcher.search(text, queryVector: values, limit: limit, prefixLast: prefixLast)) ?? []
+                if codeSearcher.vectorsLoaded { scheduleVectorRelease() }
                 continuation.resume(returning: hits.filter { hit in
                     FolderSelection.isSearched(hit.path, folders: roots, skipped: skipped)
                         && FileManager.default.fileExists(atPath: hit.path)
@@ -1002,10 +1085,15 @@ nonisolated final class Engine: @unchecked Sendable {
             if runningEncoder() != nil { scheduleIdleExit() }
         }
         searchQueue.async { [self] in
-            guard let searcher, !searcher.vectorsLoaded else { return }
+            guard let searcher else { return }
+            if searcher.vectorsLoaded {
+                scheduleVectorRelease()
+                return
+            }
             let started = Date()
             do {
                 try searcher.reload()
+                scheduleVectorRelease()
                 log("engine: \(searcher.vectorCount) vectors loaded in \(ms(since: started))")
             } catch {
                 log("can't load vectors: \(error)")
@@ -1096,9 +1184,7 @@ nonisolated final class Engine: @unchecked Sendable {
             log("encoder: idle for \(Int(encoderIdleSeconds)) s, stopping")
             stopEncoder()
             searchQueue.async { [self] in
-                searcher?.releaseVectors()
-                codeSearcher?.releaseVectors()
-                returnFreedMemory()
+                _ = self.releaseVectorsIfLoaded()
             }
         }
         encoderIdleExit = exit

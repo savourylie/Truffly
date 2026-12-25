@@ -741,7 +741,7 @@ func runFTSDiag(dbPath: String, iters: Int) -> FTSDiag {
     let qpReload = explain(db1, "SELECT s.id, s.file, s.modality, s.vec, s.kind, s.loc, f.kind, CAST(json_extract(f.info, '$.pages') AS INTEGER) FROM segments s JOIN files f ON f.id = s.file WHERE s.vec IS NOT NULL ORDER BY s.id")
     let qpCount = explain(db1, "SELECT COUNT(*) FROM segments WHERE vec IS NOT NULL")
     let qpFTS = explain(db1, "SELECT s.file, s.id, snippet(fts, 1, '«', '»', '…', 12), fts.original FROM fts JOIN segments s ON s.id = fts.rowid WHERE fts MATCH '\"report\"' ORDER BY bm25(fts, 3.0, 1.0) LIMIT 1000")
-    let qpCloud = explain(db1, "SELECT id, path, kind, size, mtime, inode, device, state, detail FROM files WHERE id>0 AND state='done' AND kind IN ('image','screenshot','video','pdf') AND size<=2147483648 ORDER BY id LIMIT 256")
+    let qpCloud = explain(db1, "SELECT id, path, kind, size, mtime, inode, device, state, detail FROM files WHERE id>0 AND +state='done' AND +kind IN ('image','screenshot','video','pdf') AND size<=2147483648 ORDER BY id LIMIT 256")
 
     func benchQuery(_ db: OpaquePointer, _ sql: String, consumeText: Bool = false) -> Double {
         return measure(warmup: 2, iters: iters) {

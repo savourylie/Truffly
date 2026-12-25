@@ -135,8 +135,8 @@ public final class CloudThumbnails {
         while !Task.isCancelled && Self.enabled(in: directory) {
             var batch: [FileRecord] = []
             try store.db.query("""
-                SELECT \(IndexStore.fileColumns) FROM files WHERE id>? AND state='done'
-                AND kind IN ('image','screenshot','video','pdf') AND size<=? ORDER BY id LIMIT 256
+                SELECT \(IndexStore.fileColumns) FROM files WHERE id>? AND +state='done'
+                AND +kind IN ('image','screenshot','video','pdf') AND size<=? ORDER BY id LIMIT 256
                 """, [.int(last), .int(IndexOptions().maxCloudBytes)]) { batch.append(IndexStore.record($0)) }
             guard let end = batch.last else { break }
             last = end.id

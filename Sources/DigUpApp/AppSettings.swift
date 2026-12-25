@@ -34,6 +34,9 @@ nonisolated struct AppSettings: Sendable {
     var indexHours: IndexHours
     /// The query encoder (~0.25 GB) exits after this long without a query; the next panel open starts it again.
     var encoderIdleSeconds: Double
+    /// The in-memory vector matrix (up to ~1.5 GiB at 1M vectors) is released after this long without a search.
+    /// Defaults to 120 s (capped by `encoderIdleSeconds`); keyword search keeps working immediately.
+    var vectorIdleSeconds: Double
     /// Onboarding was finished (or closed after choosing folders); it doesn't open by itself again.
     var onboarded: Bool
     /// Code search: the folders whose code goes into the code index (none: code search is off), and the folders
@@ -63,6 +66,10 @@ nonisolated struct AppSettings: Sendable {
 
     static func load() -> AppSettings {
         let defaults = Self.defaults
+        let encoderIdleSeconds = defaults.object(forKey: "encoderIdleSeconds") == nil
+            ? 600 : max(1, defaults.double(forKey: "encoderIdleSeconds"))
+        let vectorIdleSeconds = defaults.object(forKey: "vectorIdleSeconds") == nil
+            ? min(encoderIdleSeconds, 120) : max(1, defaults.double(forKey: "vectorIdleSeconds"))
         return AppSettings(
             roots: folders(defaults, "roots"),
             excludedFolders: folders(defaults, "excludedFolders"),
@@ -80,8 +87,8 @@ nonisolated struct AppSettings: Sendable {
                     : defaults.integer(forKey: "indexHoursFrom"),
                 end: defaults.object(forKey: "indexHoursTo") == nil ? IndexHours.night.end
                     : defaults.integer(forKey: "indexHoursTo")),
-            encoderIdleSeconds: defaults.object(forKey: "encoderIdleSeconds") == nil
-                ? 600 : max(1, defaults.double(forKey: "encoderIdleSeconds")),
+            encoderIdleSeconds: encoderIdleSeconds,
+            vectorIdleSeconds: vectorIdleSeconds,
             onboarded: defaults.bool(forKey: "onboarded"),
             codeRoots: folders(defaults, "codeRoots"),
             codeExcluded: folders(defaults, "codeExcludedFolders"),
