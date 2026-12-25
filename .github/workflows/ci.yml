@@ -33,7 +33,9 @@ jobs:
       - name: Test
         run: |
           swift build --build-tests
-          script -q /dev/null swift test --skip-build > test.log 2>&1 &
+          # macOS runners have 3 cores; running synchronous semaphore-waiting tests in parallel starves
+          # Swift Concurrency's cooperative pool (blocking CloudReader downloads and Vision OCR).
+          script -q /dev/null swift test --skip-build --no-parallel > test.log 2>&1 &
           tpid=$!
           elapsed=0
           while kill -0 "$tpid" 2>/dev/null; do
