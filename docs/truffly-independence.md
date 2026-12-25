@@ -1,8 +1,16 @@
 # Truffly 獨立維護計畫
 
-規劃基準為 2026-12-25 的 local/cloud-integrated（bac411d），上游 main 為 dc2651a。以下為建議方案，尚未執行切換。
+規劃基準為 2026-12-25 的 local/cloud-integrated（bac411d），上游 main 為 dc2651a。以下保留原始規劃，實際進度見下方紀錄。
 
 首版目標是讓使用者同時安裝 DigUp 和 Truffly，能以自己的檔案驗證搜尋品質，隨時退回 DigUp。第一版只發行 macOS，保留其他平台原始碼。先沿用搜尋引擎與 Swift 模組名稱，避免改名干擾上游修補和效能比較。
+
+## 2026-12-25 本機驗收紀錄
+
+- 已建立私人倉庫 savourylie/Truffly，main 保留整合歷史。原始版本保存在本機 truffly-baseline-bac411d。發布流程停用，維持 CI。尚未進行公開發行前的完整歷史與授權審查。
+- macOS 0.1.0 build 1（內測）使用 io.github.savourylie.Truffly，快捷鍵 ⌥⇧⌘Space。開發腳本使用獨立 defaults suite 和 .dev/truffly；若需要獨立開發版 Bundle ID，以 BUNDLE_ID=io.github.savourylie.Truffly.dev ./build.sh 建置。保留原圖示至品牌階段。
+- 上游 dc2651a 通過 118 項、整合版 bac411d 通過 149 項、Truffly 通過 150 項測試。乾淨的原始碼匯出版本沿用已建置的 Vendor/llama 靜態庫，成功打包及 ad-hoc 簽署。未重新編譯第三方庫。
+- 兩個 App 同時使用隔離測試設定與模型副本啟動，各自完成兩份樣本索引、註冊不同快捷鍵並正常退出。Truffly 選單無更新入口。CLI 預設路徑確認為 Truffly/index.noindex。上游、原本機 release 和 Truffly 搜尋 sleeping cat 均以 cat.txt 為首筆，兩份文字索引各約 5 秒。樣本只供功能驗證，無法推論大型索引效能。
+- 重跑方式為 ./build.sh 後執行 scripts/check-truffly.sh，附加模型資料夾路徑可測試搜尋。尚未驗證正式安裝、移除、登入項目與拒絕權限情境。
 
 ## 1　保存開發成果，建立獨立版本線
 
