@@ -32,10 +32,11 @@ nonisolated struct AppSettings: Sendable {
     /// backfill); search works all day. The hours are kept while it's off.
     var indexHoursOn: Bool
     var indexHours: IndexHours
+    /// User-selectable resource budget preset (`Light`, `Balanced`, `Performance`).
+    var performanceMode: PerformanceMode
     /// The query encoder (~0.25 GB) exits after this long without a query; the next panel open starts it again.
     var encoderIdleSeconds: Double
     /// The in-memory vector matrix (up to ~1.5 GiB at 1M vectors) is released after this long without a search.
-    /// Defaults to 120 s (capped by `encoderIdleSeconds`); keyword search keeps working immediately.
     var vectorIdleSeconds: Double
     /// Onboarding was finished (or closed after choosing folders); it doesn't open by itself again.
     var onboarded: Bool
@@ -66,10 +67,12 @@ nonisolated struct AppSettings: Sendable {
 
     static func load() -> AppSettings {
         let defaults = Self.defaults
+        let performanceMode = defaults.string(forKey: "performanceMode").flatMap(PerformanceMode.init(rawValue:)) ?? .balanced
+        let profile = performanceMode.profile
         let encoderIdleSeconds = defaults.object(forKey: "encoderIdleSeconds") == nil
-            ? 600 : max(1, defaults.double(forKey: "encoderIdleSeconds"))
+            ? profile.encoderIdleSeconds : max(1, defaults.double(forKey: "encoderIdleSeconds"))
         let vectorIdleSeconds = defaults.object(forKey: "vectorIdleSeconds") == nil
-            ? min(encoderIdleSeconds, 120) : max(1, defaults.double(forKey: "vectorIdleSeconds"))
+            ? min(encoderIdleSeconds, profile.vectorIdleSeconds) : max(1, defaults.double(forKey: "vectorIdleSeconds"))
         return AppSettings(
             roots: folders(defaults, "roots"),
             excludedFolders: folders(defaults, "excludedFolders"),
@@ -87,6 +90,7 @@ nonisolated struct AppSettings: Sendable {
                     : defaults.integer(forKey: "indexHoursFrom"),
                 end: defaults.object(forKey: "indexHoursTo") == nil ? IndexHours.night.end
                     : defaults.integer(forKey: "indexHoursTo")),
+            performanceMode: performanceMode,
             encoderIdleSeconds: encoderIdleSeconds,
             vectorIdleSeconds: vectorIdleSeconds,
             onboarded: defaults.bool(forKey: "onboarded"),
@@ -129,6 +133,10 @@ nonisolated struct AppSettings: Sendable {
 
     static func save(indexOnBattery: Bool) {
         defaults.set(indexOnBattery, forKey: "indexOnBattery")
+    }
+
+    static func save(performanceMode: PerformanceMode) {
+        defaults.set(performanceMode.rawValue, forKey: "performanceMode")
     }
 
     static func save(fetchCloud: Bool) {

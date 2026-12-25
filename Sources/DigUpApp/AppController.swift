@@ -82,6 +82,7 @@ final class AppController {
         }
 
         Previews.shared.passage = { [engine] id, code in await engine.text(ofSegment: id, code: code) }
+        applyCacheLimits(for: model.settings.performanceMode)
         CodeEditor.current = CodeEditor.chosen(model.settings.codeEditor)
         download.onReady = { [weak self] in self?.engine.modelArrived() }
         engine.start()
@@ -208,6 +209,28 @@ final class AppController {
         AppSettings.save(indexOnBattery: on)
         model.settings.indexOnBattery = on
         power.setIndexOnBattery(on)
+    }
+
+    func setPerformanceMode(_ mode: PerformanceMode) {
+        guard mode != model.settings.performanceMode else { return }
+        AppSettings.save(performanceMode: mode)
+        model.settings.performanceMode = mode
+        let profile = mode.profile
+        if AppSettings.defaults.object(forKey: "encoderIdleSeconds") == nil {
+            model.settings.encoderIdleSeconds = profile.encoderIdleSeconds
+        }
+        if AppSettings.defaults.object(forKey: "vectorIdleSeconds") == nil {
+            model.settings.vectorIdleSeconds = min(model.settings.encoderIdleSeconds, profile.vectorIdleSeconds)
+        }
+        applyCacheLimits(for: mode)
+        engine.setPerformanceMode(mode)
+    }
+
+    private func applyCacheLimits(for mode: PerformanceMode) {
+        let profile = mode.profile
+        Thumbnails.shared.applyLimits(countLimit: profile.thumbnailCacheCount,
+                                      totalCostLimit: profile.thumbnailCacheBytes)
+        Previews.shared.applyLimits(totalCostLimit: profile.previewCacheBytes)
     }
 
     /// Read files only in the cloud too: each is downloaded to be read, then a placeholder again. Off: a sync lets
