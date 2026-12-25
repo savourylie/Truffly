@@ -1,0 +1,2 @@
+# Truffly
+The tilted piglet with a bright glint is the mascot. Keep the two nostrils legible at menu-bar size. Use cocoa #41252B for the icon field, peach #FFB49E for the face, rose #F46D78 for the nose and paper #FFF6E9 for the website. Use the system typeface, rounded display lettering and native focus, selection and accessibility colors. Use the full mascot on welcome and About, then let search results dominate.

@@ -723,7 +723,7 @@ private struct StorageSettings: View {
             }
             Section {
                 Text("Truffly \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · "
-                     + "EmbeddingGemma 2 by Google (Apache 2.0), run by llama.cpp (MIT).")
+                     + "Independent fork of DigUp (MIT). EmbeddingGemma 2 by Google · llama.cpp.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }

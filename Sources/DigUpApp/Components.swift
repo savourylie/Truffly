@@ -2,21 +2,19 @@ import AppKit
 import DigUpKit
 import SwiftUI
 
-/// The app's own colors, from its icon (moss tiles around an amber D, `Resources/AppIcon`): amber marks what Truffly
-/// finds (accent icons), moss is for brand moments (onboarding's glow and tiles); selection and controls follow the
-/// system accent color like any Mac app.
+/// Mascot colors. Native controls keep the user's system accent.
 enum Brand {
-    static let amber = Color(red: 0.949, green: 0.635, blue: 0.165)    // #F2A22A, the D
-    static let ember = Color(red: 0.851, green: 0.482, blue: 0.102)    // #D97B1A, a deeper amber that holds up on white
-    static let moss = Color(red: 0.208, green: 0.400, blue: 0.322)     // #356652, the darkest tile
-    static let leaf = Color(red: 0.310, green: 0.502, blue: 0.345)     // #4F8058
-    static let sprout = Color(red: 0.635, green: 0.780, blue: 0.557)   // #A2C78E, a light tile
-    /// Accent icons: the D's amber.
-    static let gradient = LinearGradient(colors: [amber, ember], startPoint: .top, endPoint: .bottom)
-    /// Tiles with a white symbol on them, like the icon's.
-    static let tile = LinearGradient(colors: [leaf, moss], startPoint: .top, endPoint: .bottom)
-    /// The soft glow behind onboarding's steps.
-    static let wash = LinearGradient(colors: [sprout, leaf], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let peach = Color(red: 1, green: 0.706, blue: 0.620)
+    static let rose = Color(red: 0.957, green: 0.427, blue: 0.471)
+    static let cocoa = Color(red: 0.255, green: 0.145, blue: 0.169)
+    static let berry = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 1, green: 0.68, blue: 0.63, alpha: 1)
+            : NSColor(srgbRed: 0.61, green: 0.19, blue: 0.25, alpha: 1)
+    })
+    static let gradient = LinearGradient(colors: [rose, berry], startPoint: .top, endPoint: .bottom)
+    static let tile = LinearGradient(colors: [Color(red: 0.63, green: 0.25, blue: 0.29), cocoa], startPoint: .top, endPoint: .bottom)
+    static let wash = LinearGradient(colors: [peach, rose], startPoint: .topLeading, endPoint: .bottomTrailing)
 }
 
 /// ⇧ ⌘ Space as keycaps.

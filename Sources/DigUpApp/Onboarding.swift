@@ -354,11 +354,11 @@ private struct WelcomeStep: View {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
                 .frame(width: 96, height: 96)
-                .shadow(color: Brand.moss.opacity(0.35), radius: 14, y: 6)
+                .shadow(color: Brand.cocoa.opacity(0.35), radius: 14, y: 6)
             Text("Truffly")
-                .font(.system(size: 30, weight: .bold))
+                .font(.system(size: 30, weight: .bold, design: .rounded))
                 .padding(.top, 10)
-            Text("Describe it. Dig it up.")
+            Text("Find what you barely remember.")
                 .font(.system(size: 16))
                 .foregroundStyle(.secondary)
                 .padding(.top, 2)
@@ -377,7 +377,7 @@ private struct WelcomeStep: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 30)
                 Text("Everything is indexed and searched on this Mac. Truffly downloads its AI model (865 MB) once; "
-                     + "after that it works offline, and nothing you index ever leaves your Mac. Next, Truffly looks "
+                     + "cloud-only files may also need a download. Next, Truffly looks "
                      + "through your usual folders to say how long each would take; nothing is indexed until you choose.")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)

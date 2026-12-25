@@ -1,28 +1,28 @@
 {
-  "fill" : {
-    "solid" : "srgb:0.07451,0.12549,0.10196,1.00000"
+  "fill": {
+    "solid": "srgb:0.25490,0.14510,0.16863,1.00000"
   },
-  "groups" : [
+  "groups": [
     {
-      "layers" : [
+      "layers": [
         {
-          "image-name" : "d-mark.svg",
-          "name" : "d-mark"
+          "image-name": "glint.svg",
+          "name": "glint"
         }
       ],
-      "name" : "D"
+      "name": "glint"
     },
     {
-      "layers" : [
+      "layers": [
         {
-          "image-name" : "tiles.svg",
-          "name" : "tiles"
+          "image-name": "piglet.svg",
+          "name": "piglet"
         }
       ],
-      "name" : "Tiles"
+      "name": "piglet"
     }
   ],
-  "supported-platforms" : {
-    "squares" : "shared"
+  "supported-platforms": {
+    "squares": "shared"
   }
 }

@@ -58,13 +58,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .contains { $0 != NSRunningApplication.current }
     }
 
-    /// The menu bar while a window is open (the Dock icon shows then). It also gives text fields ⌘C/⌘V/⌘A/⌘Z.
     private static func makeMainMenu(_ app: AppController) -> NSMenu {
         let mainMenu = NSMenu()
 
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About Truffly", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
-                        keyEquivalent: "")
+        appMenu.addItem(ActionMenuItem("About Truffly") {
+            NSApp.orderFrontStandardAboutPanel(options: [
+                .credits: NSAttributedString(string: "Find what you barely remember.\nIndependent fork of DigUp · MIT\nOriginal work © 2026 Abdur Rahim")
+            ])
+        })
         appMenu.addItem(.separator())
         appMenu.addItem(ActionMenuItem("Settings…", key: ",") { [weak app] in app?.showSettings() })
         appMenu.addItem(.separator())

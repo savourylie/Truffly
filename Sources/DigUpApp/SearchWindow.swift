@@ -848,7 +848,7 @@ private struct SearchHome: View {
     var body: some View {
         VStack(spacing: 0) {
             BrandMark()
-            Text("Describe it. Dig it up.")
+            Text("Find what you barely remember.")
                 .font(.system(size: 24, weight: .bold))
                 .padding(.top, 18)
             Text("Type what you remember in the search field above: what's in it, what it looks or sounds like, or "
@@ -919,10 +919,10 @@ private struct BrandMark: View {
         Image(nsImage: NSApp.applicationIconImage)
             .resizable()
             .frame(width: 84, height: 84)
-            .shadow(color: Brand.moss.opacity(0.3), radius: 14, y: 6)
+            .shadow(color: Brand.cocoa.opacity(0.3), radius: 14, y: 6)
             .background {
                 Circle()
-                    .fill(RadialGradient(colors: [Brand.amber.opacity(0.22), Brand.leaf.opacity(0.08), .clear],
+                    .fill(RadialGradient(colors: [Brand.peach.opacity(0.22), Brand.berry.opacity(0.08), .clear],
                                          center: .center, startRadius: 0, endRadius: 150))
                     .frame(width: 300, height: 300)
                     .allowsHitTesting(false)
@@ -943,13 +943,13 @@ private struct ExampleChip: View {
             HStack(spacing: 6) {
                 Image(systemName: kind.symbol)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Brand.leaf)
+                    .foregroundStyle(Brand.berry)
                 Text(text)
             }
             .font(.system(size: 12.5))
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
-            .background(Capsule().fill(Brand.leaf.opacity(hovering ? 0.2 : 0.1)))
+            .background(Capsule().fill(Brand.berry.opacity(hovering ? 0.2 : 0.1)))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
