@@ -40,6 +40,13 @@ extension CloudFilesTests {
         let provider = ParallelProvider()
         reader.access = provider
         try CloudThumbnails.enable(true, in: folder)
+        let estimate = try cache.estimate(roots: [root.path], reader: reader)
+        #expect(estimate.files == 40)
+        let photoSize = try Data(contentsOf: source).count
+        #expect(estimate.bytes == Int64(photoSize) * 40)
+        #expect(try cache.estimate(roots: [root.path], excludedTypes: ["jpg"], reader: reader).files == 0)
+        #expect(try cache.estimate(roots: [root.deletingLastPathComponent().path], excluded: [root.path], reader: reader).files == 0)
+        #expect(provider.downloads == 0)
         let first = try cache.fill(roots: [root.path], reader: reader, activity: { _, _ in }) { count in
             if count == 2 { try? CloudThumbnails.enable(false, in: self.folder) }
         }
@@ -48,8 +55,11 @@ extension CloudFilesTests {
         #expect(provider.downloads == provider.evictions)
         let previous = provider.downloads
         try CloudThumbnails.enable(true, in: folder)
+        #expect(try cache.estimate(roots: [root.path], reader: reader).files == 38)
+        #expect(provider.downloads == previous)
         let rest = try cache.fill(roots: [root.path], reader: reader, activity: { _, _ in }, progress: { _ in })
         #expect(rest == 38)
+        #expect(try cache.estimate(roots: [root.path], reader: reader).files == 0)
         #expect(provider.downloads == previous + rest)
         #expect(provider.peak > 1 && provider.peak <= 12)
         #expect(provider.peakFiles <= 24)

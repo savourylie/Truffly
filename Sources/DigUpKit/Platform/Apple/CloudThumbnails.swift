@@ -99,6 +99,57 @@ public final class CloudThumbnails {
         return try Data(contentsOf: output)
     }
 
+    public struct Estimate: Sendable {
+        public fileprivate(set) var files = 0
+        public fileprivate(set) var bytes: Int64 = 0
+    }
+
+    /// Sum logical file sizes without materializing placeholders. Retries can add traffic.
+    public func estimate(roots: [String], excluded: [String] = [], excludedTypes: [String] = []) throws -> Estimate {
+        try estimate(roots: roots, excluded: excluded, excludedTypes: excludedTypes, reader: CloudReader())
+    }
+
+    func estimate(roots: [String], excluded: [String] = [], excludedTypes: [String] = [],
+                  reader: CloudReader) throws -> Estimate {
+        var result = Estimate()
+        try scan(roots, excluded, excludedTypes, reader) { files in
+            result.files += files.count
+            for file in files { result.bytes += file.size }
+        }
+        return result
+    }
+
+    /// Recheck eligibility at fill time. Keep only one page in memory, even for large libraries.
+    private func scan(_ roots: [String], _ excluded: [String], _ excludedTypes: [String],
+                      _ reader: CloudReader, visit: ([FileRecord]) throws -> Void) throws {
+        let store = try IndexStore(directory: directory)
+        let folders = roots.flatMap { [$0, FolderSelection.realPath($0)] }
+        let skipped = excluded.flatMap { [$0, FolderSelection.realPath($0)] }
+        let types = Set(excludedTypes)
+        var last: Int64 = 0
+        // Don't hold a read transaction across network calls or load a whole library into RAM.
+        while !Task.isCancelled && Self.enabled(in: directory) {
+            var batch: [FileRecord] = []
+            try store.db.query("""
+                SELECT \(IndexStore.fileColumns) FROM files WHERE id>? AND state='done'
+                AND kind IN ('image','screenshot','video','pdf') AND size<=? ORDER BY id LIMIT 256
+                """, [.int(last), .int(IndexOptions().maxCloudBytes)]) { batch.append(IndexStore.record($0)) }
+            guard let end = batch.last else { break }
+            last = end.id
+            var missing: [FileRecord] = []
+            for file in batch {
+                if Task.isCancelled || !Self.enabled(in: directory) { throw CancellationError() }
+                guard FolderSelection.isSearched(file.path, folders: folders, skipped: skipped),
+                      !types.contains((file.path as NSString).pathExtension.lowercased()),
+                      Self.matches(file), reader.access.isDataless(file.path),
+                      try data(for: file.path) == nil else { continue }
+                missing.append(file)
+            }
+            if !missing.isEmpty { try visit(missing) }
+        }
+        try Task.checkCancellation()
+    }
+
     /// Only user-requested backfill reads placeholders. Never run the embedding model or change index state.
     public func fill(roots: [String], excluded: [String] = [], excludedTypes: [String] = [],
                      activity: @escaping (String, String) -> Void, progress: (Int) -> Void) throws -> Int {
@@ -108,7 +159,6 @@ public final class CloudThumbnails {
 
     func fill(roots: [String], excluded: [String] = [], excludedTypes: [String] = [], reader: CloudReader,
               activity: @escaping (String, String) -> Void, progress: (Int) -> Void) throws -> Int {
-        let store = try IndexStore(directory: directory)
         reader.report = activity
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -120,9 +170,6 @@ public final class CloudThumbnails {
         var retry: [FileRecord] = []
         var failed = 0
         var consecutiveFailures = 0
-        let folders = roots.flatMap { [$0, FolderSelection.realPath($0)] }
-        let skipped = excluded.flatMap { [$0, FolderSelection.realPath($0)] }
-        let types = Set(excludedTypes)
         func process(_ missing: [FileRecord], with reader: CloudReader, retrying: Bool) throws {
             // Share the indexer's bounded download window. Decode and write on this
             // thread so the scratch folder and the SQLite connection stay serial.
@@ -150,28 +197,11 @@ public final class CloudThumbnails {
             }
         }
 
-        var last: Int64 = 0
-        // Don't hold a read transaction across network calls or load a whole library into RAM.
-        while !Task.isCancelled && Self.enabled(in: directory) {
-            var batch: [FileRecord] = []
-            try store.db.query("""
-                SELECT \(IndexStore.fileColumns) FROM files WHERE id>? AND state='done'
-                AND kind IN ('image','screenshot','video','pdf') AND size<=? ORDER BY id LIMIT 256
-                """, [.int(last), .int(IndexOptions().maxCloudBytes)]) { batch.append(IndexStore.record($0)) }
-            guard let end = batch.last else { break }
-            last = end.id
-            var missing: [FileRecord] = []
-            for file in batch {
-                if Task.isCancelled || !Self.enabled(in: directory) { return count }
-                guard FolderSelection.isSearched(file.path, folders: folders, skipped: skipped),
-                      !types.contains((file.path as NSString).pathExtension.lowercased()),
-                      Self.matches(file), reader.access.isDataless(file.path),
-                      try data(for: file.path) == nil else { continue }
-                missing.append(file)
+        do {
+            try scan(roots, excluded, excludedTypes, reader) { missing in
+                try process(missing, with: reader, retrying: false)
             }
-            do { try process(missing, with: reader, retrying: false) }
-            catch is CancellationError { return count }
-        }
+        } catch is CancellationError { return count }
         if !retry.isEmpty && !Task.isCancelled && Self.enabled(in: directory) {
             reader.drainImages()
             let second = CloudReader(retrying: true)

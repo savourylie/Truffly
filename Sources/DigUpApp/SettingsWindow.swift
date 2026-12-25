@@ -131,6 +131,63 @@ final class SettingsState {
     var previewTask: Task<Void, Never>?
     var clearingPreviews = false
 
+    var checkingPreviews = false
+    var confirmFill = false
+    var estimateMessage = ""
+
+    var canFill: Bool {
+        model.status.activity == .idle && !model.status.paused &&
+            model.status.waitingFor == nil && model.status.heldUntil == nil &&
+            model.settings.fetchCloud && keepPreviews
+    }
+
+    func stopPreviews() {
+        confirmFill = false
+        guard !clearingPreviews, let task = previewTask else { return }
+        previewStatus = checkingPreviews ? "Stopping…" : "Releasing downloads…"
+        task.cancel()
+    }
+
+    func estimatePreviews() {
+        guard canFill, previewTask == nil else { return }
+        let settings = model.settings
+        let directory = settings.indexDirectory
+        let roots = settings.roots.map(\.path)
+        let excluded = settings.excludedFolders.map(\.path)
+        let types = settings.excludedTypes
+        checkingPreviews = true
+        clearingPreviews = false
+        previewStatus = "Checking files without downloading…"
+        previewTask = Task.detached(priority: .utility) { [self] in
+            let result = Result {
+                try CloudThumbnails(directory: directory).estimate(
+                    roots: roots, excluded: excluded, excludedTypes: types)
+            }
+            await MainActor.run {
+                checkingPreviews = false
+                previewTask = nil
+                guard !Task.isCancelled, canFill else {
+                    previewStatus = "Check stopped."
+                    return
+                }
+                switch result {
+                case .failure(let error): previewStatus = error.localizedDescription
+                case .success(let estimate):
+                    guard estimate.files > 0 else {
+                        previewStatus = "No missing cloud thumbnails."
+                        return
+                    }
+                    let size = ByteCountFormatter.string(fromByteCount: estimate.bytes, countStyle: .file)
+                    let noun = estimate.files == 1 ? "file" : "files"
+                    estimateMessage = "\(estimate.files.formatted()) \(noun) · about \(size). "
+                        + "Retries and file changes can affect data use. Truffly releases temporary downloads after processing."
+                    previewStatus = ""
+                    confirmFill = true
+                }
+            }
+        }
+    }
+
     func setPreviews(_ on: Bool) {
         do {
             try CloudThumbnails.enable(on, in: model.settings.indexDirectory)
@@ -140,7 +197,7 @@ final class SettingsState {
     }
 
     func updatePreviews(clear: Bool) {
-        guard previewTask == nil else { return }
+        guard previewTask == nil, clear || canFill else { return }
         let directory = model.settings.indexDirectory
         let roots = model.settings.roots.map(\.path)
         let excluded = model.settings.excludedFolders.map(\.path)
@@ -160,7 +217,10 @@ final class SettingsState {
                     let count = try cache.fill(roots: roots, excluded: excluded, excludedTypes: types,
                                                activity: engine.notePreviewTransfer) { count in
                         if count == 1 || count.isMultiple(of: 25) {
-                            Task { @MainActor in self.previewStatus = "Saved \(count) thumbnails…" }
+                            Task { @MainActor in
+                                guard let task = previewTask, !task.isCancelled, !checkingPreviews, !clearingPreviews else { return }
+                                self.previewStatus = "Saved \(count) thumbnails…"
+                            }
                         }
                     }
                     message = Task.isCancelled ? "Stopped after \(count) thumbnails." : "Saved \(count) thumbnails."
@@ -285,7 +345,6 @@ private struct GeneralSettings: View {
 private struct FolderSettings: View {
     @Bindable var state: SettingsState
     @State private var removing: Engine.RootSummary?
-    @State private var confirmFill = false
 
     var body: some View {
         Form {
@@ -319,7 +378,7 @@ private struct FolderSettings: View {
             Section {
                 Toggle(isOn: Binding(get: { state.model.settings.fetchCloud },
                                      set: { on in
-                                         if !on { state.previewTask?.cancel() }
+                                         if !on { state.stopPreviews() }
                                          state.app.setFetchCloud(on)
                                      })) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -342,17 +401,21 @@ private struct FolderSettings: View {
                 }
                 HStack {
                     if let task = state.previewTask {
-                        if !state.clearingPreviews { Button("Stop and release downloads") { task.cancel() } }
+                        if !state.clearingPreviews {
+                            Button(state.checkingPreviews ? "Stop check" : "Stop and release downloads") {
+                                state.stopPreviews()
+                            }.disabled(task.isCancelled)
+                        }
                     } else {
                         if state.keepPreviews && state.model.settings.fetchCloud {
-                            Button("Fill missing thumbnails…") { confirmFill = true }
-                                .disabled(state.model.status.activity != .idle)
-                                .help("Available when indexing is idle")
+                            Button("Fill missing thumbnails…") { state.estimatePreviews() }
+                                .disabled(!state.canFill)
+                                .help("Requires idle, unpaused indexing within your power and schedule settings.")
                                 .confirmationDialog("Download existing cloud files to make thumbnails?",
-                                                    isPresented: $confirmFill) {
+                                                    isPresented: $state.confirmFill) {
                                     Button("Download and create thumbnails") { state.updatePreviews(clear: false) }
                                 } message: {
-                                    Text("This can use substantial bandwidth. Truffly removes each temporary download and leaves embeddings unchanged.")
+                                    Text(state.estimateMessage)
                                 }
                         }
                         Button("Clear thumbnails") { state.updatePreviews(clear: true) }

@@ -19,6 +19,14 @@ Start with a small local folder. Truffly downloads an AI model of about 865 MB o
 
 Truffly uses its own preferences and stores its data in `~/Library/Application Support/Truffly`. If you also use DigUp, build a separate index for Truffly. This alpha uses local signing. Public installers and automatic updates are not available yet.
 
+## Cloud thumbnails
+
+In **Settings → Folders**, enable cloud indexing and local thumbnails to save small previews while indexing. Cloud indexing can download files as soon as you enable it.
+
+To add previews for previously indexed files, choose **Fill missing thumbnails…**. Truffly checks metadata and estimates the number and total size of missing files before asking you to download them. Retries and changes to your files can affect actual traffic.
+
+Pause indexing or stop the task to release temporary downloads. A change to your folder selection, exclusions, power restrictions or indexing schedule can also stop the task. Run it again to pick up missing previews.
+
 ## Development and testing
 
 After building, run `swift test` and `scripts/check-truffly.sh`. To test indexing and search in a temporary directory, pass the path to your model folder as the first argument to the script.

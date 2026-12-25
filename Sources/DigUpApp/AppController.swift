@@ -28,6 +28,7 @@ final class AppController {
         let download = ModelDownload(folder: settings.modelsDirectory)
         let model = AppModel(settings: settings, download: download)
         var engineRef: Engine?
+        weak var owner: AppController?
         let power = PowerPolicy(indexOnBattery: settings.indexOnBattery) { blocker in
             engineRef?.setBackfillBlocker(blocker)
         }
@@ -42,6 +43,9 @@ final class AppController {
                             heldUntil: schedule.waitsUntil) { status in
             let before = model.statusLine
             model.status = status
+            if status.paused || status.waitingFor != nil || status.heldUntil != nil {
+                owner?.settingsWindow?.state.stopPreviews()
+            }
             if model.statusLine != before { log("status: \(model.statusLine)") }
         }
         engineRef = engine
@@ -51,6 +55,7 @@ final class AppController {
         self.power = power
         self.schedule = schedule
         self.engine = engine
+        owner = self
     }
 
     /// `showWindow`: opened by hand (not at login), so the search window comes up once the app is set up.
@@ -85,11 +90,11 @@ final class AppController {
             Task { [weak self] in
                 while let self, model.settings.fetchCloud, settingsWindow.state.keepPreviews {
                     switch model.status.activity {
-                    case .idle:
+                    case .idle where settingsWindow.state.canFill:
                         settingsWindow.state.updatePreviews(clear: false)
                         return
                     case .failed: return
-                    default: try await Task.sleep(for: .seconds(1))
+                    default: do { try await Task.sleep(for: .seconds(1)) } catch { return }
                     }
                 }
             }
@@ -145,6 +150,7 @@ final class AppController {
         model.settings.roots = roots
         model.settings.excludedFolders = excluded
         model.settings.excludedTypes = types
+        settingsWindow?.state.stopPreviews()
         engine.setFolders(roots: roots, excluded: excluded, excludedTypes: types)
     }
 
@@ -155,6 +161,7 @@ final class AppController {
     func setExcluded(_ folders: [URL]) {
         AppSettings.save(excludedFolders: folders)
         model.settings.excludedFolders = folders
+        settingsWindow?.state.stopPreviews()
         engine.setFolders(roots: model.settings.roots, excluded: folders, excludedTypes: model.settings.excludedTypes)
     }
 
@@ -164,6 +171,7 @@ final class AppController {
         guard types != model.settings.excludedTypes else { return }
         AppSettings.save(excludedTypes: types)
         model.settings.excludedTypes = types
+        settingsWindow?.state.stopPreviews()
         engine.setFolders(roots: model.settings.roots, excluded: model.settings.excludedFolders, excludedTypes: types)
     }
 
