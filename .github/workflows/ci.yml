@@ -37,15 +37,17 @@ jobs:
           tpid=$!
           elapsed=0
           while kill -0 "$tpid" 2>/dev/null; do
-            if [ "$elapsed" -ge 240 ]; then
+            if [ "$elapsed" -ge 150 ]; then
               echo "::error::swift test timed out after ${elapsed}s"
               echo "=== Buffered test.log (last 120 lines) ==="
               tail -n 120 test.log || true
+              echo "=== Host info ==="
+              sysctl -n hw.ncpu hw.memsize || true
               echo "=== Active test processes ==="
               pgrep -fl 'swiftpm-testing|DigUpPackageTests|xctest' || true
               for p in $(pgrep -f 'swiftpm-testing|DigUpPackageTests|xctest' || true); do
                 echo "=== /usr/bin/sample $p ==="
-                /usr/bin/sample "$p" 1 1 2>&1 | sed -n '/Call graph:/,/Total number in stack/p' | head -n 260 || true
+                /usr/bin/sample "$p" 1 1 2>&1 | sed -n '/Call graph:/,/Total number in stack/p' | head -n 1200 || true
               done
               kill -9 "$tpid" $(pgrep -f 'swiftpm-testing|DigUpPackageTests|xctest' || true) 2>/dev/null || true
               exit 1
