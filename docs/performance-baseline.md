@@ -112,8 +112,8 @@ Raw JSON output from this run: `build.noindex/bench/baseline.json` (gitignored u
 1. **Phase 3.2.2 — Memory, SQLite & Reload:** ✅ Done (results below)
 2. **Phase 3.2.3 — Search Latency:** ✅ Done (results below)
 3. **Phase 3.2.4 — Smart Resource Management:** ✅ Done (details below)
-4. **Phase 3.2.5 — Performance Modes (`Light` / `Balanced` / `Performance`):**
-   - Map vector-retention window, thumbnail cache cap, indexing concurrency, and background reload behavior to the three modes, then re-run `scripts/bench-large-index.sh` to verify against this baseline.
+4. **Phase 3.2.5 — Performance Modes (`Light` / `Balanced` / `Performance`):** ✅ Done (`pr/3.2.5a-performance-mode`, `pr/3.2.5b-performance-mode-ui`)
+5. **Phase 3.2.6 — 1M-Vector Stress Test:** ✅ Done (results below)
 
 ## Phase 3.2.2 results (December 25, 2026)
 
@@ -201,3 +201,26 @@ Raw JSON output: `build.noindex/bench/phase-3.2.3.json` (`--iters 15 --skip-micr
 ### Verification
 
 - `DigUpKitTests` **156 / 156** (including new `ResourcePolicyTests`), `LlamaRuntimeTests` **7 / 7**, `./build.sh`, `scripts/check-truffly.sh`, and isolated `index-service --throttle-ms` protocol smoke test passed.
+
+## Phase 3.2.6 results — 1M-vector stress test (December 25, 2026)
+
+Re-run at any time:
+
+```bash
+scripts/stress-million.sh --vectors 1000000 --cycles 10 --soak 100 --out build.noindex/bench/phase-3.2.6-stress.json
+```
+
+Raw JSON output: `build.noindex/bench/phase-3.2.6-stress.json` (`1,000,000` vectors, `545,811` files, `1,745,811` segments, `2,652.5 MiB` SQLite DB, populated in `20.7 s`).
+
+| Stress check | Result |
+| --- | --- |
+| 10× `loadSnapshot` → search → `releaseVectors` | Reclaimed **1,489.5 MiB** on every cycle; `released` plateaued `54.3 → 61.7 MiB` (`+4.27 MiB` from cycle 2 to cycle 10); load p50 **1,174 ms** (max 1,278 ms) |
+| Background preload overlap | **1,243 keyword queries** ran concurrently during the **1,299 ms** snapshot load: p50 **1.01 ms**, max **3.07 ms** |
+| 100-query mixed soak | `sem` p50 **28.9 ms** / p99 **31.8 ms** · `rare` p50 **28.9 ms** · `common` p50 **610.1 ms** · `multi` p50 **775.8 ms** · `win` (`searchWithCounts`) p50 **809.1 ms** |
+| Soak memory stability (query 10 → 100) | `1,557.2 → 1,559.5 MiB` (**Δ +2.4 MiB**) |
+| Consistency & cancellation | `rareFound = true` · `searchWithCountsOK = true` · `cancelLatency = 0.000 ms` |
+| Concurrent writer (200 live vectors, 20 txns) + active reader | **0 writer errors** · reader p50 **37.5 ms** / max **61.4 ms** · `reloadIfChanged()` reached exact **1,000,200** vectors |
+| Full `CloudThumbnails.scan()` pagination | **465,811 rows across 1,820 pages in 147.4 ms** (~0.08 ms/page) |
+| `PRAGMA quick_check` | **`ok`** |
+
+- Note: In the first stress run, keeping `let snap` in loop scope prevented deallocation during `releaseVectors()`. Scoping `snap` inside `do { ... }` and adding an explicit `>= 1,000 MiB` reclamation assertion confirmed `munmap` returns **1,489.5 MiB** immediately on every cycle.
