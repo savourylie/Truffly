@@ -53,7 +53,6 @@ import SwiftUI
 ///                             open panel), unskip:PATH, types:heic,txt. NAME is the end of a listed folder's path.
 ///     -debugAdd YES           after the snapshot, press Add Folders' Add (or the code sheet's) and log what it applied
 ///     -debugFocus YES         with -debugWindow search: the field has the cursor (its ring shows) in the snapshot
-///     -debugUpdateCheck YES   check for updates in the background a second after launch, as the daily check does
 ///     -debugUseModelFiles a:b take these files as the model, as Use Files… does, a second after launch
 ///     -debugHelperArgs "…"    more arguments for the indexing helper, in dev runs ("--time-limit 0")
 ///     -debugQuitAfter S       log the menu and quit S seconds after launch (a downloaded update installs on quit)
@@ -116,12 +115,6 @@ enum DebugHooks {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                 log("debug: model files chosen: \(files)")
                 app.model.download.use(files.split(separator: ":").map { URL(fileURLWithPath: String($0)) })
-            }
-        }
-        if defaults.bool(forKey: "debugUpdateCheck") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                log("debug: checking for updates in the background")
-                app.updates.checkInBackground()
             }
         }
         if defaults.object(forKey: "debugQuitAfter") != nil {
@@ -209,7 +202,7 @@ enum DebugHooks {
             $0.trimmingCharacters(in: .whitespaces)
         } ?? []
         if !keys.isEmpty {
-            panel.pasteboard = NSPasteboard(name: NSPasteboard.Name("com.abdurrahim.DigUp.debug"))
+            panel.pasteboard = NSPasteboard(name: NSPasteboard.Name("io.github.savourylie.Truffly.debug"))
             panel.pasteboard.clearContents()
         }
         let typed = defaults.string(forKey: "debugType")?.split(separator: "|").map(String.init) ?? []

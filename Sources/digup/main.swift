@@ -9,7 +9,7 @@ signal(SIGPIPE, SIG_IGN)   // a dead worker must surface as an error, not kill u
 #endif
 
 let usage = """
-    digup: search your files by meaning (DigUp developer CLI)
+    digup: search your files by meaning (Truffly developer CLI)
 
       digup estimate <folder>... [--json]     what would be indexed, and how long the first pass takes
       digup index <folder>... [--limit N]     sync the index with these folders, embed what's new, then the rest
@@ -34,7 +34,7 @@ let usage = """
                                               resume, checked (JSON lines: see DownloadModel)
 
     Options:
-      --index DIR          index folder (default: DigUp's Application Support folder; see `digup status`)
+      --index DIR          index folder (default: the app’s Application Support folder; see `digup status`)
       --code               estimate, index or show the code index of these folders (code.sqlite in the index
                            folder): source files, their repos' docs and notebooks, minus what git ignores
       --kind K,K           screenshot, image, pdf, doc, audio, video
@@ -50,8 +50,8 @@ let usage = """
       --shot-tokens N      vision tokens per screenshot (default 280; 560 was 2× slower, no better on real shots)
       --code-stretch N     characters a stretch of code holds at most (default 1800; 1200 and 3600 lost on the evals)
 
-    The model: EmbeddingGemma 2 on llama.cpp, from $DIGUP_MODELS (only there, when set), else
-    ~/Library/Application Support/DigUp/Models or the Hugging Face cache. DIGUP_WORKER_DIR=worker uses the
+    The model: EmbeddingGemma 2 on llama.cpp, from $TRUFFLY_MODELS on macOS or $DIGUP_MODELS elsewhere (only there, when set), else
+    ~/Library/Application Support/Truffly/Models or the Hugging Face cache. DIGUP_WORKER_DIR=worker uses the
     mlx-vlm reference worker instead (evals).
     """
 

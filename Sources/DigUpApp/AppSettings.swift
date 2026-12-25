@@ -3,11 +3,11 @@ import Foundation
 
 /// What to index, where the index and the model live, and the hotkey.
 ///
-/// Saved in the app's defaults domain (com.abdurrahim.DigUp). Launch arguments override any of it without being
+/// Saved in the app's defaults domain (io.github.savourylie.Truffly). Launch arguments override any of it without being
 /// saved, which is how tests point the app at the testbed and never at real folders:
 ///
-///     DigUp.app/Contents/MacOS/DigUp -roots ~/DigUpTestbed/real -indexDir <repo>/.dev/app-index \
-///         -modelsDir <repo>/.dev/models -defaultsSuite com.abdurrahim.DigUp.dev
+///     Truffly.app/Contents/MacOS/Truffly -roots ~/DigUpTestbed/real -indexDir <repo>/.dev/truffly/app-index \
+///         -modelsDir <repo>/.dev/truffly/models -defaultsSuite io.github.savourylie.Truffly.dev
 ///
 /// `-roots` takes one folder, several joined with ":", or a plist array. `-defaultsSuite` keeps what the app saves
 /// (onboarding's folders, a new hotkey) out of the real settings. With no roots the app indexes nothing and opens
@@ -16,10 +16,10 @@ nonisolated struct AppSettings: Sendable {
     var roots: [URL]
     /// Folders inside the roots that are never indexed.
     var excludedFolders: [URL]
-    /// File extensions that are never indexed ("heic", "txt"), on top of what DigUp never reads anyway.
+    /// File extensions that are never indexed ("heic", "txt"), on top of what Truffly never reads anyway.
     var excludedTypes: [String]
     var indexDirectory: URL
-    /// Where the model files are downloaded to and loaded from (the helpers get it as DIGUP_MODELS).
+    /// Where the model files are downloaded to and loaded from (the helpers get it as TRUFFLY_MODELS).
     var modelsDirectory: URL
     var hotkey: String
     /// On (the default), the big first pass of a folder (the backfill) runs on battery too; off, it waits for a
@@ -46,10 +46,9 @@ nonisolated struct AppSettings: Sendable {
     /// The code index catches up once the code folders have been quiet this long (`-codeQuietSeconds`, default 60).
     var codeQuietSeconds: Double
 
-    static let supportDirectory = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/DigUp")
+    static let supportDirectory = AppPaths.applicationSupport
     static let defaultIndexDirectory = supportDirectory.appendingPathComponent("index.noindex")
-    static let defaultHotkey = "cmd+shift+space"
+    static let defaultHotkey = "cmd+shift+opt+space"
 
     /// The battery switch, in onboarding and Settings.
     static let batteryTitle = "Index on battery power"

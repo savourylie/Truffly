@@ -173,7 +173,6 @@ final class SettingsState {
             }
         }
     }
-    var checksForUpdates = false
     @ObservationIgnored let app: AppController
     @ObservationIgnored var selectTab: (SettingsTab) -> Void = { _ in }
     @ObservationIgnored var addFolders: () -> Void = {}
@@ -192,7 +191,6 @@ final class SettingsState {
     func refresh() async {
         lastRefresh = Date()
         launchAtLogin = app.launchesAtLogin
-        checksForUpdates = app.updates.automaticallyChecks
         indexSize = app.engine.indexSize
         codeIndexSize = app.engine.codeIndexSize
         codeSummaries = await app.engine.rootSummaries(code: true)
@@ -271,32 +269,11 @@ private struct GeneralSettings: View {
                     state.launchAtLogin = state.app.launchesAtLogin
                 })) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Open DigUp when you log in")
+                        Text("Open Truffly when you log in")
                         Text(state.loginProblem ?? "So the shortcut always works.")
                             .font(.system(size: 11))
                             .foregroundStyle(state.loginProblem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
                     }
-                }
-            }
-            Section {
-                Toggle(isOn: Binding(get: { state.checksForUpdates }, set: { on in
-                    state.app.updates.automaticallyChecks = on
-                    state.checksForUpdates = on
-                })) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Check for updates automatically")
-                        Text("Once a day DigUp asks GitHub for its newest version; nothing about your files is sent. "
-                             + "Updates install with one click.")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                LabeledContent {
-                    Button("Check Now") { state.app.updates.checkNow() }
-                } label: {
-                    Text(state.model.updateAvailable.map { "DigUp \($0) is available" }
-                         ?? "DigUp \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
                 }
             }
         }
@@ -318,7 +295,7 @@ private struct FolderSettings: View {
             Section {
                 if let summaries = state.summaries {
                     if summaries.isEmpty {
-                        Text("No folders yet. Add the ones DigUp should search.")
+                        Text("No folders yet. Add the ones Truffly should search.")
                             .foregroundStyle(.secondary)
                     }
                     ForEach(summaries) { summary in
@@ -347,7 +324,7 @@ private struct FolderSettings: View {
                                      })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Index files that are only in the cloud")
-                        Text("iCloud Drive and other cloud folders keep some files off this Mac. With this on, DigUp "
+                        Text("iCloud Drive and other cloud folders keep some files off this Mac. With this on, Truffly "
                              + "downloads each one to read it, then removes the local copy again (up to 2 GB a file). "
                              + "Files you've downloaded yourself stay. They're searched like the rest; opening one "
                              + "downloads it.")
@@ -375,7 +352,7 @@ private struct FolderSettings: View {
                                                     isPresented: $confirmFill) {
                                     Button("Download and create thumbnails") { state.updatePreviews(clear: false) }
                                 } message: {
-                                    Text("This can use substantial bandwidth. DigUp removes each temporary download and leaves embeddings unchanged.")
+                                    Text("This can use substantial bandwidth. Truffly removes each temporary download and leaves embeddings unchanged.")
                                 }
                         }
                         Button("Clear thumbnails") { state.updatePreviews(clear: true) }
@@ -431,7 +408,7 @@ private struct FolderSettings: View {
             } header: {
                 Text("Skip these file types")
             } footer: {
-                Text("DigUp only reads pictures, PDFs, documents (txt, md, typ, rtf, docx, odt, html), audio and video here; "
+                Text("Truffly only reads pictures, PDFs, documents (txt, md, typ, rtf, docx, odt, html), audio and video here; "
                      + "code is read only in the code folders (the Code tab). Keys, certificates and password files are "
                      + "never read, nor are hidden folders like ~/.ssh.")
                     .font(.system(size: 11))
@@ -664,7 +641,7 @@ private struct FolderStatusRow: View {
     /// One line per reason: what the crawl never queued from this folder, then what was skipped once read.
     private var reasons: [String] {
         let crawl: [String: String] = [
-            "other type": "of types DigUp doesn't read",
+            "other type": "of types Truffly doesn't read",
             "app or bundle": "inside apps or bundles",
             "Photos library": "in a Photos library (its photos aren't read yet)",
             "link or special file": "links or special files",
@@ -715,7 +692,7 @@ private struct StorageSettings: View {
                 if !state.model.download.isReady {
                     HStack(alignment: .firstTextBaseline) {
                         Text("If your network blocks Hugging Face, download the two files on another network and "
-                             + "click Use Files… to choose them. DigUp checks them before it uses them.")
+                             + "click Use Files… to choose them. Truffly checks them before it uses them.")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -739,14 +716,13 @@ private struct StorageSettings: View {
                 }
             }
             Section("Privacy") {
-                Text("DigUp reads the folders you choose and keeps what it learns in its index, on this Mac. "
-                     + "It goes online only to download its model, once, and to check for updates (General), "
-                     + "which sends nothing about your files.")
+                Text("Truffly reads the folders you choose and keeps what it learns in its index, on this Mac. "
+                     + "The model download and opening cloud-only files require a network connection.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Section {
-                Text("DigUp \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · "
+                Text("Truffly \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · "
                      + "EmbeddingGemma 2 by Google (Apache 2.0), run by llama.cpp (MIT).")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)

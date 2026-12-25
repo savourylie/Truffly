@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The menubar icon: DigUp's logo (`Resources/AppIcon/tray.svg` and its `tray*.png`, as the Windows and Linux app's tray
+/// The menubar icon: Truffly's logo (`Resources/AppIcon/tray.svg` and its `tray*.png`, as the Windows and Linux app's tray
 /// shows it). While the model downloads or files index, the tiles are dimmed and get their color back in a sweep from
 /// the top, clockwise, as far as it has come; while indexing is paused, two bars take the D's place.
 enum StatusIcon {
@@ -41,7 +41,7 @@ enum StatusIcon {
             }
             return true
         }
-        image.accessibilityDescription = "DigUp"
+        image.accessibilityDescription = "Truffly"
         return image
     }
 }
@@ -56,10 +56,8 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     var onSettings: () -> Void = {}
     var onChooseFolders: () -> Void = {}
     var onPauseChanged: (Bool) -> Void = { _ in }
-    var onCheckForUpdates: () -> Void = {}
     private var shownProgress: Double?
     private var shownPaused = false
-    private var shownUpdate = false
 
     init(model: AppModel) {
         self.model = model
@@ -74,7 +72,6 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         withObservationTracking {
             _ = model.status
             _ = model.progress
-            _ = model.updateAvailable
         } onChange: { [weak self] in
             Task { @MainActor in
                 self?.refreshButton()
@@ -86,14 +83,13 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     private func refreshButton() {
         guard let button = statusItem.button else { return }
         let progress = model.progress.map { ($0 * 50).rounded() / 50 }   // redraw in 2% steps, not every file
-        let paused = model.status.paused, update = model.updateAvailable != nil
-        if progress != shownProgress || paused != shownPaused || update != shownUpdate || button.image == nil {
-            button.image = StatusIcon.image(progress: progress, paused: paused, update: update)
+        let paused = model.status.paused
+        if progress != shownProgress || paused != shownPaused || button.image == nil {
+            button.image = StatusIcon.image(progress: progress, paused: paused)
             shownProgress = progress
             shownPaused = paused
-            shownUpdate = update
         }
-        button.toolTip = "DigUp — \(model.statusLine)"
+        button.toolTip = "Truffly — \(model.statusLine)"
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -104,10 +100,6 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         header.view = view
         menu.addItem(header)
         menu.addItem(.separator())
-        if let version = model.updateAvailable {
-            menu.addItem(ActionMenuItem("Update to DigUp \(version)…") { [weak self] in self?.onCheckForUpdates() })
-            menu.addItem(.separator())
-        }
 
         if !model.hasFolders {
             menu.addItem(ActionMenuItem("Choose Folders to Search…") { [weak self] in self?.onChooseFolders() })
@@ -118,7 +110,7 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
             search.keyEquivalentModifierMask = modifiers
         }
         menu.addItem(search)
-        menu.addItem(ActionMenuItem("Open DigUp") { [weak self] in self?.onOpenWindow() })
+        menu.addItem(ActionMenuItem("Open Truffly") { [weak self] in self?.onOpenWindow() })
         if model.hasFolders {
             menu.addItem(.separator())
             let paused = model.status.paused
@@ -134,10 +126,7 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         }
         menu.addItem(.separator())
         menu.addItem(ActionMenuItem("Settings…", key: ",") { [weak self] in self?.onSettings() })
-        if model.updateAvailable == nil {
-            menu.addItem(ActionMenuItem("Check for Updates…") { [weak self] in self?.onCheckForUpdates() })
-        }
-        menu.addItem(ActionMenuItem("Quit DigUp", key: "q") { NSApp.terminate(nil) })
+        menu.addItem(ActionMenuItem("Quit Truffly", key: "q") { NSApp.terminate(nil) })
     }
 
     /// The menu as text, for the -debugMenu launch argument (menus can't be clicked from a script).

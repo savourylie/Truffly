@@ -54,17 +54,14 @@ let portableTargets: [Target] = [
 #if os(macOS)
 let appProducts: [Product] = [.executable(name: "DigUpApp", targets: ["DigUpApp"])]
 let appDependencies: [Package.Dependency] = [
-    // In-app updates (the app only). build.sh embeds the framework in Contents/Frameworks and signs it.
-    .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.0"),
 ]
 let appTargets: [Target] = [
-    // The menubar + hotkey app. build.sh wraps it into build.noindex/DigUp.app. (The product can't be called
+    // The menubar + hotkey app. build.sh wraps it into build.noindex/Truffly.app. (The product can't be called
     // "DigUp": on a case-insensitive disk it would collide with the `digup` CLI binary.)
     .executableTarget(
         name: "DigUpApp",
-        dependencies: ["DigUpKit", .product(name: "Sparkle", package: "Sparkle")],
-        swiftSettings: [.defaultIsolation(MainActor.self)],
-        linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
+        dependencies: ["DigUpKit"],
+        swiftSettings: [.defaultIsolation(MainActor.self)]
     ),
 ]
 #else

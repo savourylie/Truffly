@@ -37,7 +37,7 @@ nonisolated struct EngineStatus: Sendable, Equatable {
     var waitingForModel = false
     /// Chosen folders that aren't there right now (an unplugged drive): skipped, and their files kept.
     var missingRoots: [String] = []
-    /// Chosen folders macOS doesn't let DigUp read (Privacy & Security → Files and Folders): skipped, files kept.
+    /// Chosen folders macOS doesn't let Truffly read (Privacy & Security → Files and Folders): skipped, files kept.
     var unreadableRoots: [String] = []
     /// What the last sync left out under each chosen folder, by reason (files inside code projects, other types, cloud
     /// placeholders…), for the Folders tab.
@@ -57,7 +57,7 @@ nonisolated struct EngineStatus: Sendable, Equatable {
         var indexing: Progress?
         /// Code folders that aren't there right now (an unplugged drive): skipped, and their files kept.
         var missingRoots: [String] = []
-        /// Code folders macOS doesn't let DigUp read: skipped, files kept.
+        /// Code folders macOS doesn't let Truffly read: skipped, files kept.
         var unreadableRoots: [String] = []
     }
 
@@ -69,7 +69,7 @@ nonisolated struct EngineStatus: Sendable, Equatable {
 
 /// The engine host: search, the query encoder, and the indexing helper, all off the main thread.
 ///
-/// Indexing runs in a helper process (`Contents/Helpers/digup index-service`) that exits when it's done:
+/// Indexing runs in a helper process (`Contents/Helpers/truffly index-service`) that exits when it's done:
 /// extraction is heavy (Vision OCR alone keeps ~100 MB of models in the process that ran it), and the app has to stay
 /// small while idle. The app watches the folders and tells the helper when to sync, pause, or run the backfill.
 ///
@@ -93,11 +93,11 @@ nonisolated final class Engine: @unchecked Sendable {
     let indexDirectory: URL
     let modelsDirectory: URL
     let encoderIdleSeconds: Double
-    private let indexQueue = DispatchQueue(label: "DigUp.index", qos: .utility)
-    private let searchQueue = DispatchQueue(label: "DigUp.search", qos: .userInitiated)
-    private let encoderQueue = DispatchQueue(label: "DigUp.encoder", qos: .userInitiated)
+    private let indexQueue = DispatchQueue(label: "Truffly.index", qos: .utility)
+    private let searchQueue = DispatchQueue(label: "Truffly.search", qos: .userInitiated)
+    private let encoderQueue = DispatchQueue(label: "Truffly.encoder", qos: .userInitiated)
 
-    private let watchQueue = DispatchQueue(label: "DigUp.watch", qos: .utility)
+    private let watchQueue = DispatchQueue(label: "Truffly.watch", qos: .utility)
 
     // indexQueue only
     private var helper: Process?
@@ -533,7 +533,7 @@ nonisolated final class Engine: @unchecked Sendable {
             return
         }
         let process = Process()
-        process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/digup")
+        process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/truffly")
         var arguments = ["index-service", "--index", indexDirectory.path]
         if backfill { arguments.append("--backfill") }
         if pruneWanted { arguments.append("--prune") }
@@ -548,7 +548,7 @@ nonisolated final class Engine: @unchecked Sendable {
             arguments += extra.split(separator: " ").map(String.init)
         }
         process.arguments = arguments + roots.map(\.path)
-        process.environment = ProcessInfo.processInfo.environment.merging(["DIGUP_MODELS": modelsDirectory.path]) { $1 }
+        process.environment = ProcessInfo.processInfo.environment.merging(["TRUFFLY_MODELS": modelsDirectory.path]) { $1 }
         process.qualityOfService = .utility
         let input = Pipe(), output = Pipe()
         process.standardInput = input
@@ -681,13 +681,13 @@ nonisolated final class Engine: @unchecked Sendable {
         case "stopped":
             log("indexer: skipped \(tildePath(event["path"] as? String ?? "?")): it \(event["why"] as? String ?? "")")
         case "rescan":
-            log("indexer: reading \(int("files")) files again that DigUp reads better now (scans' words, SVGs)")
+            log("indexer: reading \(int("files")) files again that Truffly reads better now (scans' words, SVGs)")
         case "pruned":
             log("indexer: \(int("files")) files under folders no longer chosen left the index")
         case "reindex":
             log("indexer: the model or settings changed, indexing everything again (was: \(event["from"] as? String ?? "?"))")
         case "cloud":
-            // A download or eviction DigUp asked for (`fetchCloud`) isn't a change to index: the watcher ignores it.
+            // A download or eviction Truffly asked for (`fetchCloud`) isn't a change to index: the watcher ignores it.
             if let path = event["path"] as? String, let state = event["state"] as? String {
                 notePreviewTransfer(path, state: state)
             }
@@ -1070,8 +1070,8 @@ nonisolated final class Engine: @unchecked Sendable {
         let started = Date()
         do {
             // The bundled helper runs the model (`digup worker`); in dev runs DIGUP_WORKER_DIR swaps in another worker.
-            var config = python ?? .helper(Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/digup"))
-            config.environment["DIGUP_MODELS"] = modelsDirectory.path
+            var config = python ?? .helper(Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/truffly"))
+            config.environment["TRUFFLY_MODELS"] = modelsDirectory.path
             config.log = indexDirectory.appendingPathComponent("worker-query.log")
             config.qos = .userInitiated
             let worker = try EmbeddingWorker(config, textOnly: true)
