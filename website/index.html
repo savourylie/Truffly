@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="zh-Hant">
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Truffly · 用記得的線索找檔案</title>
+<title>Truffly · Search your Mac by description</title>
 <link rel="icon" href="pig.svg">
 <style>
 *{box-sizing:border-box}body{margin:auto;width:min(1100px,89%);background:#fff6e9;color:#41252b;font:17px/1.7 system-ui,sans-serif}
-header,footer,main{display:flex;align-items:center;justify-content:space-between;gap:18px}
+kbd{white-space:nowrap;font:inherit;font-weight:600}header,footer,main{display:flex;align-items:center;justify-content:space-between;gap:18px}
 header,footer{padding:26px 0;font-size:14px}header{border-bottom:1px solid #41252b33}header strong{font:800 28px ui-rounded,system-ui;letter-spacing:-1px}
 main{padding:clamp(48px,9vh,125px) 0}main div{flex:1}h1{font:800 clamp(48px,6.3vw,84px)/1.05 ui-rounded,system-ui;letter-spacing:-.055em;margin:0}p{max-width:28em}main img{width:38%;transform:rotate(5deg)}section{background:#41252b;color:#fff6e9;padding:clamp(24px,5vw,58px);border-radius:34px}
 h2{font-size:clamp(22px,3vw,32px);margin:0 0 20px}button{cursor:pointer;color:inherit;border:1px solid #ffb49e80;padding:8px 16px;font:inherit;font-size:15px;background:none;border-radius:24px;margin:0 6px 10px 0}
@@ -14,22 +14,22 @@ button[aria-pressed=true]{color:#41252b;background:#ffb49e}button:hover{border-c
 output{display:block;border-top:1px solid #ffffff42;padding-top:20px;margin-top:14px;font-size:clamp(18px,3vw,28px)}small{display:block;color:#ffb49e;font-size:15px;margin-top:8px}a{color:inherit}footer{flex-wrap:wrap}
 @media(max-width:800px){main{flex-direction:column-reverse;align-items:start;padding:30px 0}main img{width:42%;align-self:center}header,footer{font-size:12px}header strong{font-size:23px}h1{font-size:min(11vw,78px)}}
 </style>
-<header><strong>Truffly</strong><span>macOS 14+　·　私人內測版</span></header>
+<header><strong>Truffly</strong><span>macOS 14+ · Private alpha</span></header>
 <main><div><h1 lang="en">Find what you<br>barely remember.</h1>
-<p>忘了檔名，還記得一點線索？按下 ⌥ ⇧ ⌘ Space，描述那張照片、那頁文件，或錄音裡的一句話。</p>
-<a href="#examples">試試搜尋範例 ↓</a></div><img src="pig.svg" alt="Truffly 小豬"></main>
-<section id="examples"><h2>你還記得什麼？</h2>
-<button aria-pressed="true">照片</button><button aria-pressed="false">文件</button><button aria-pressed="false">錄音</button>
-<output aria-live="polite">「趴在窗邊曬太陽的橘貓」<small>範例結果　IMG_4821.HEIC</small></output></section>
-<p>Truffly 只索引你選擇的資料夾，搜尋在 Mac 上完成。首次使用需下載約 865 MB 的模型，讀取雲端檔案時也可能需要連線。</p>
-<footer><span>Truffly　0.1.0 · 尚未開放下載</span><span>獨立維護，源自 <a href="https://github.com/ARahim3/DigUp">DigUp</a></span></footer>
+<p>Forgot the filename? Press <kbd>⌥ ⇧ ⌘ Space</kbd> and describe a photo, a page in a document, or a moment in a recording. Truffly searches your Mac for a match.</p>
+<a href="#examples">Try a sample search ↓</a></div><img src="pig.svg" alt="Truffly the piglet"></main>
+<section id="examples"><h2>What do you remember?</h2>
+<button aria-pressed="true">Photos</button><button aria-pressed="false">Documents</button><button aria-pressed="false">Audio</button>
+<output aria-live="polite">“an orange cat sunbathing by the window”<small>Sample match · IMG_4821.HEIC</small></output></section>
+<p>Truffly indexes only the folders you choose. Searches run on your Mac. Setup downloads an AI model of about 865 MB. Opening cloud-only files may also require an internet connection.</p>
+<footer><span>Truffly 0.1.0 · No public download yet</span><span>An independent fork of <a href="https://github.com/ARahim3/DigUp">DigUp</a></span></footer>
 <script>
-const examples=[['趴在窗邊曬太陽的橘貓','IMG_4821.HEIC'],['租約裡提到養寵物的那一段','租賃契約.pdf · 第 4 頁'],['開會時說要延後上線的地方','週會.m4a · 12:36']]
+const examples=[['an orange cat sunbathing by the window','IMG_4821.HEIC'],['the part of my lease about pets','Lease.pdf · Page 4'],['when we decided to delay the launch','Weekly meeting.m4a · 12:36']]
 const buttons=document.querySelectorAll('button')
 buttons.forEach((button,i)=>button.onclick=()=>{
  buttons.forEach(b=>b.setAttribute('aria-pressed',String(b===button)))
  const result=document.querySelector('output')
- result.firstChild.textContent='「'+examples[i][0]+'」'
- result.lastChild.textContent='範例結果　'+examples[i][1]
+ result.firstChild.textContent='“'+examples[i][0]+'”'
+ result.lastChild.textContent='Sample match · '+examples[i][1]
 })
 </script></html>

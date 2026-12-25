@@ -2,28 +2,28 @@
 <h1 align="center">Truffly</h1>
 <p align="center"><strong>Find what you barely remember.</strong><br>macOS 14+ · Private alpha · 0.1.0</p>
 
-只記得畫面、幾個字，或錄音裡的一句話？按下 **⌥ ⇧ ⌘ Space**，描述你記得的細節。Truffly 會在你選擇的資料夾中搜尋照片、文件、影音片段與程式碼。
+Remember a detail but forgot the filename? Press **⌥ ⇧ ⌘ Space** and describe what you remember. Truffly searches the folders you choose for photos, documents, audio and video clips, and code.
 
-<p align="center"><img src="docs/truffly-welcome.png" width="480" alt="Truffly 歡迎畫面"></p>
+<p align="center"><img src="docs/truffly-welcome.png" width="480" alt="Truffly welcome screen"></p>
 
-## 在 Mac 上執行
+## Run Truffly on your Mac
 
-安裝完整 Xcode（含 Swift 6.2 或更新版本，實際版本以 Package.swift 為準）、CMake 或 uv。首次建置需連網取得 llama.cpp。
+Install the full Xcode app with Swift 6.2 or later and either CMake or uv. The first build needs an internet connection to fetch llama.cpp.
 
 ```sh
 ./build.sh
 open build.noindex/Truffly.app
 ```
 
-首次使用會下載約 865 MB 的模型。選擇一個小型本機資料夾試用，索引和搜尋在 Mac 上進行。讀取僅存於雲端的檔案時，雲端服務可能會下載內容。
+Start with a small local folder. Truffly downloads an AI model of about 865 MB on first use. Indexing and search run on your Mac. Your cloud provider may download files that are only available online.
 
-Truffly 將設定與資料獨立保存於自己的偏好設定網域和 `~/Library/Application Support/Truffly`。與 DigUp 並用時須重新建立索引。目前採本機簽署，沒有公開安裝包或自動更新。
+Truffly uses its own preferences and stores its data in `~/Library/Application Support/Truffly`. If you also use DigUp, build a separate index for Truffly. This alpha uses local signing. Public installers and automatic updates are not available yet.
 
-## 開發與驗證
+## Development and testing
 
-建置後執行 `swift test` 和 `scripts/check-truffly.sh`。另可將模型目錄傳給檢查腳本，測試隔離索引與搜尋。
+After building, run `swift test` and `scripts/check-truffly.sh`. To test indexing and search in a temporary directory, pass the path to your model folder as the first argument to the script.
 
-[品牌規格](DESIGN.md) · [圖示生成](Resources/AppIcon/README.md) · [網站](website/index.html) · [開發計畫](docs/truffly-independence.md)
+[Design guide](DESIGN.md) · [Icon generation](Resources/AppIcon/README.md) · [Website](website/index.html) · [Development plan](docs/truffly-independence.md)
 
 ## Credits
 
