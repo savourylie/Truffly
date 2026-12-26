@@ -169,11 +169,12 @@ final class OnboardingState {
         if step == .folders { folders.startEstimates() }
     }
 
-    func finish() {
+    func finish(query: String = "") {
         if indexOnBattery != model.settings.indexOnBattery { app.setIndexOnBattery(indexOnBattery) }
         if launchAtLogin != app.launchesAtLogin { _ = app.setLaunchAtLogin(launchAtLogin) }
         log("onboarding: done (\(model.settings.roots.count) folders, login item \(launchAtLogin ? "on" : "off"))")
         close()
+        app.showSearchWindow(query: query)
     }
 
     /// The window is closing (Done or its close button).
@@ -234,6 +235,11 @@ struct OnboardingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: state.step == .welcome ? .center : .top)
             .padding(.horizontal, 48)
             .padding(.top, 46)
+            if state.step != .welcome {
+                DownloadStatus(download: state.download)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
+            }
             Divider()
             footer
         }
@@ -250,9 +256,6 @@ struct OnboardingView: View {
     private var footer: some View {
         HStack(spacing: 14) {
             StepDots(current: state.steps.firstIndex(of: state.step) ?? 0, count: state.steps.count)
-            if state.step != .welcome {
-                DownloadStatus(download: state.download)
-            }
             Spacer(minLength: 8)
             if state.step == .folders || state.step == .code && state.searchCode {
                 Text(state.step == .code ? codeSummary : foldersSummary)
@@ -278,7 +281,7 @@ struct OnboardingView: View {
         case .folders: state.folders.roots.isEmpty ? "Continue" : "Start Indexing"
         case .code: "Continue"
         case .shortcut: "Continue"
-        case .ready: "Done"
+        case .ready: "Open Search"
         }
     }
 
@@ -326,8 +329,8 @@ struct DownloadStatus: View {
                 Text("Model ready")
             case .failed(let message):
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                Text(message).lineLimit(1)
-                Button("Try Again") { download.start() }.controlSize(.small)
+                Text(message).lineLimit(2).help(message).accessibilityLabel(message)
+                Button("Try Again") { download.start() }.controlSize(.small).fixedSize()
                 Button("Use Files…") { download.chooseFiles(for: NSApp.keyWindow) }
                     .controlSize(.small)
                     .help("Downloaded the model's two files somewhere else? Choose them here.")
@@ -335,11 +338,17 @@ struct DownloadStatus: View {
                 Image(systemName: "arrow.down.circle").foregroundStyle(.secondary)
                 Text("Model not downloaded")
                 Button("Download") { download.start() }.controlSize(.small)
-            default:
+            case .retrying:
+                Text("Waiting for the network. Truffly will retry automatically.")
+                Button("Retry Now") { download.start() }
+            case .verifying:
+                Text("Checking the model download…")
+            case .downloading:
                 ProgressView(value: download.fraction)
+                    .accessibilityLabel("Model download")
                     .progressViewStyle(.circular)
                     .controlSize(.small)
-                Text("Downloading the model · \(download.progressText)")
+                Text("Downloading \(download.total.formatted(.byteCount(style: .file))) · \(download.progressText)")
                     .lineLimit(1)
             }
         }
@@ -356,6 +365,7 @@ private struct WelcomeStep: View {
                 .frame(width: 96, height: 96)
                 .shadow(color: Brand.cocoa.opacity(0.35), radius: 14, y: 6)
             Text("Truffly")
+                .accessibilityAddTraits(.isHeader)
                 .font(.system(size: 30, weight: .bold, design: .rounded))
                 .padding(.top, 10)
             Text("Find what you barely remember.")
@@ -376,9 +386,10 @@ private struct WelcomeStep: View {
                     .font(.system(size: 18))
                     .foregroundStyle(.secondary)
                     .frame(width: 30)
-                Text("Everything is indexed and searched on this Mac. Truffly downloads its AI model (865 MB) once; "
-                     + "cloud-only files may also need a download. Next, Truffly looks "
-                     + "through your usual folders to say how long each would take; nothing is indexed until you choose.")
+                Text("Indexing and search stay on this Mac. Get Started downloads the model once "
+                     + "(\(ModelFiles.totalBytes.formatted(.byteCount(style: .file)))). Cloud files may download too. "
+                     + "macOS may ask for folder access so Truffly can estimate indexing time. "
+                     + "Allow folders you want to search. Indexing starts when you confirm your selection.")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -418,7 +429,7 @@ struct StepTitle: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.system(size: 24, weight: .bold))
+            Text(title).font(.system(size: 24, weight: .bold)).accessibilityAddTraits(.isHeader)
             Text(subtitle)
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
@@ -434,8 +445,9 @@ private struct FoldersStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             StepTitle(title: "What should Truffly search?",
-                      subtitle: "Pick folders, or open one to pick some of its subfolders. You can change this "
-                          + "anytime in Settings.")
+                      subtitle: "Select folders or expand them to choose subfolders. If you denied access, enable "
+                          + "Truffly in System Settings → Privacy & Security → Files and Folders.")
+            Button("Open Privacy Settings…", action: openFolderPrivacySettings)
             ScrollView {
                 VStack(spacing: 6) {
                     FolderList(choices: state.folders, addTitle: "Add Folder…") {
@@ -618,54 +630,33 @@ private struct ReadyStep: View {
     @Bindable var state: OnboardingState
 
     var body: some View {
-        VStack(spacing: 0) {
-            Image(systemName: "checkmark.seal.fill")
-                .font(.system(size: 60))
-                .foregroundStyle(Brand.gradient)
-                .padding(.top, 8)
-            Text("You're all set")
-                .font(.system(size: 26, weight: .bold))
-                .padding(.top, 14)
-            Text(progressNote)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 470)
-                .padding(.top, 8)
-            VStack(alignment: .leading, spacing: 16) {
-                SwitchRow(title: "Open Truffly when you log in", detail: "So the shortcut always works.",
-                          isOn: $state.launchAtLogin)
-                Divider()
-                SwitchRow(title: AppSettings.batteryTitle, detail: AppSettings.batteryDetail,
-                          isOn: $state.indexOnBattery)
+        ScrollView {
+            VStack(spacing: 18) {
+                Text("Try your first search")
+                    .font(.system(size: 26, weight: .bold))
+                    .accessibilityAddTraits(.isHeader)
+                FirstSearch(status: state.model.statusLine, modelReady: state.download.isReady,
+                            deniedCount: state.model.status.unreadableRoots.count
+                                + state.model.status.code.unreadableRoots.count,
+                            recover: openFolderPrivacySettings, search: state.finish(query:))
+                VStack(alignment: .leading, spacing: 16) {
+                    SwitchRow(title: "Open Truffly when you log in", detail: "So the shortcut always works.",
+                              isOn: $state.launchAtLogin)
+                    Divider()
+                    SwitchRow(title: AppSettings.batteryTitle, detail: AppSettings.batteryDetail,
+                              isOn: $state.indexOnBattery)
+                }
+                .padding(20)
+                .frame(maxWidth: 470, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
+                Text("Check indexing progress in the Truffly menu bar icon.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
-            .padding(20)
-            .frame(maxWidth: 470, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
-            .padding(.top, 28)
-            HStack(spacing: 8) {
-                Image(systemName: "sparkle.magnifyingglass")
-                Text("Truffly lives in the menu bar, which shows how indexing is going.")
-            }
-            .font(.system(size: 12))
-            .foregroundStyle(.secondary)
-            .padding(.top, 22)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
         }
-        .frame(maxWidth: .infinity)
-    }
-
-    private var progressNote: String {
-        let seconds = state.folders.totalSeconds, later = state.folders.totalLaterSeconds
-        let time = seconds > 0 ? " (about \(roughDuration(seconds)) on this Mac)" : ""
-        let rest = later >= 30 ? " Long PDFs and documents get their first pages in that time, and the rest "
-            + "afterwards (about \(roughDuration(later)) more)." : ""
-        if state.download.isReady {
-            return "Truffly is reading your folders\(time), newest files first. You can search right away; "
-                + "results fill in as it goes." + rest
-        }
-        return "Truffly starts reading your folders\(time) once the model has downloaded "
-            + "(\(state.download.progressText)). Until then, search finds files by name." + rest
+        .scrollBounceBehavior(.basedOnSize)
     }
 }
 
