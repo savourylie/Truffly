@@ -45,11 +45,22 @@ public enum SearchText {
     /// Enough prose for a vector: `hasWords`, and at least four words with a letter in them. A stub (`DEBUG=true`,
     /// `root = true`, a two-line .gitignore) passes the letters test and then wins generic queries on meaning alone,
     /// since text that short collapses toward the model's generic centre; its words are still found by keyword.
+    /// Continuous CJK text has no spaces, so every two Han/kana characters count as roughly one word.
     public static func hasProse(_ text: String) -> Bool {
         guard hasWords(text) else { return false }
         var words = 0
-        for word in text.split(whereSeparator: \.isWhitespace) where word.unicodeScalars.contains(where: CharacterSet.letters.contains) {
-            words += 1
+        for token in text.split(whereSeparator: \.isWhitespace) {
+            var cjk = 0
+            var hasOtherLetter = false
+            for scalar in token.unicodeScalars where CharacterSet.letters.contains(scalar) {
+                if Script.isCJK(scalar.value) {
+                    cjk += 1
+                } else {
+                    hasOtherLetter = true
+                }
+            }
+            guard cjk > 0 || hasOtherLetter else { continue }
+            words += hasOtherLetter ? 1 + cjk / 2 : max(1, cjk / 2)
             if words >= 4 { return true }
         }
         return false
@@ -57,8 +68,9 @@ public enum SearchText {
 
     /// Where `word` is in `text` as keyword search would find it (normalized, ignoring case and accents), as ranges of
     /// the text as it's written: whole words, and for a word of a language that attaches endings, the whole word it
-    /// starts ("কুমির" marks all of "কুমিরের"). For marking matches on what's shown (it never splits a letter from its
-    /// vowel sign).
+    /// starts ("কুমির" marks all of "কুমিরের"). Adjacent CJK characters always form a boundary so terms inside
+    /// continuous Chinese/Japanese text and tight mixed phrases (like "PDF" in "PDF簽名") still match and highlight.
+    /// For marking matches on what's shown (it never splits a letter from its vowel sign).
     public static func matches(of word: String, in text: String) -> [Range<String.Index>] {
         let needle = normalized(word).lowercased()
         guard !needle.isEmpty else { return [] }
@@ -72,13 +84,17 @@ public enum SearchText {
             guard hit.location != NSNotFound else { break }
             searchRange = NSRange(location: hit.upperBound, length: haystack.length - hit.upperBound)
             guard var range = folded.original(hit) else { continue }
-            if range.lowerBound > text.startIndex, isWordCharacter(text[text.index(before: range.lowerBound)]) {
+            let first = text[range.lowerBound]
+            let last = text[text.index(before: range.upperBound)]
+            if range.lowerBound > text.startIndex, isJoinedWord(text[text.index(before: range.lowerBound)], first) {
                 continue
             }
-            if range.upperBound < text.endIndex, isWordCharacter(text[range.upperBound]) {
+            if range.upperBound < text.endIndex, isJoinedWord(last, text[range.upperBound]) {
                 guard prefix else { continue }
                 var end = range.upperBound
-                while end < text.endIndex, isWordCharacter(text[end]) { end = text.index(after: end) }
+                while end < text.endIndex, isJoinedWord(text[text.index(before: end)], text[end]) {
+                    end = text.index(after: end)
+                }
                 range = range.lowerBound..<end
             }
             if let last = found.last, last.overlaps(range) { continue }
@@ -90,26 +106,39 @@ public enum SearchText {
     /// One line from `text` around the first of `terms` it has, the terms marked « » as SQLite's snippet() marks them:
     /// the excerpt of a keyword match, from the text as it's written. Nil when none of the terms is in it.
     public static func snippet(_ text: String, terms: [String], words: Int = 12) -> String? {
-        let marks = terms.flatMap { matches(of: $0, in: text) }.sorted { $0.lowerBound < $1.lowerBound }
+        let rawMarks: [Range<String.Index>] = terms.flatMap { matches(of: $0, in: text) }
+        let marks = rawMarks.sorted { lhs, rhs in
+            if lhs.lowerBound != rhs.lowerBound { return lhs.lowerBound < rhs.lowerBound }
+            return lhs.upperBound > rhs.upperBound
+        }
         guard let first = marks.first else { return nil }
-        // About `words` words, starting a few before the first match.
-        var start = first.lowerBound, before = 0
-        while start > text.startIndex, before < words / 3 {
+        // About `words` words, starting a few before the first match. Count ~3 CJK characters per word so continuous
+        // Chinese/Japanese paragraphs stay concise instead of quoting the entire segment.
+        let cjkPerWord = 3
+        let beforeBudget = words / 3
+        var start = first.lowerBound, before = 0, cjkBefore = 0
+        while start > text.startIndex, before + cjkBefore / cjkPerWord < beforeBudget {
             start = text.index(before: start)
+            if isCJK(text[start]) { cjkBefore += 1 }
             if text[start].isWhitespace, start < first.lowerBound, !text[text.index(after: start)].isWhitespace {
                 before += 1
             }
         }
-        if start > text.startIndex || text[start].isWhitespace { start = text.index(after: start) }
-        var end = first.upperBound, after = 0
-        while end < text.endIndex, after < words - before {
+        if start < text.endIndex, text[start].isWhitespace { start = text.index(after: start) }
+        let afterBudget = max(0, words - (before + cjkBefore / cjkPerWord))
+        var end = first.upperBound, after = 0, cjkAfter = 0
+        while end < text.endIndex, after + cjkAfter / cjkPerWord < afterBudget {
+            if isCJK(text[end]) { cjkAfter += 1 }
             if text[end].isWhitespace { after += 1 }
             end = text.index(after: end)
         }
         var out = start > text.startIndex ? "…" : ""
         var cursor = start
         for mark in marks where mark.lowerBound >= start && mark.upperBound <= end && mark.lowerBound >= cursor {
-            out += text[cursor..<mark.lowerBound] + "«" + text[mark] + "»"
+            out += text[cursor..<mark.lowerBound]
+            out += "«"
+            out += text[mark]
+            out += "»"
             cursor = mark.upperBound
         }
         out += text[cursor..<end] + (end < text.endIndex ? "…" : "")
@@ -119,6 +148,15 @@ public enum SearchText {
 
     private static func isWordCharacter(_ character: Character) -> Bool {
         character.unicodeScalars.contains { CharacterSet.alphanumerics.contains($0) }
+    }
+
+    private static func isCJK(_ character: Character) -> Bool {
+        character.unicodeScalars.contains { Script.isCJK($0.value) }
+    }
+
+    /// True when `left` and `right` belong to the same non-CJK word (so splitting between them would match inside a word).
+    private static func isJoinedWord(_ left: Character, _ right: Character) -> Bool {
+        isWordCharacter(left) && isWordCharacter(right) && !isCJK(left) && !isCJK(right)
     }
 
     /// `text` normalized one character at a time, remembering where each piece came from.
@@ -161,7 +199,9 @@ public enum Landmark {
         guard page > 1, texts.count >= page else { return nil }
         let target = texts[page - 1]
         let before = texts.prefix(page - 1).map { SearchText.normalized($0).lowercased() }
-        let onPage = words.filter { $0.count >= 3 }.compactMap { word in
+        let onPage = words.filter {
+            $0.count >= 3 || ($0.count >= 2 && $0.unicodeScalars.allSatisfy { Script.isCJK($0.value) })
+        }.compactMap { word in
             SearchText.matches(of: word, in: target).first.map { String(target[$0]) }
         }
         return onPage.first { word in !before.contains { $0.contains(SearchText.normalized(word).lowercased()) } }
@@ -172,6 +212,30 @@ public enum Landmark {
 enum Script {
     static let indic: ClosedRange<UInt32> = 0x0900...0x0DFF
     static let arabic: ClosedRange<UInt32> = 0x0600...0x06FF
+
+    /// Han ideographs (including compatibility ideographs and Kangxi radicals), Hiragana, Katakana, and Bopomofo.
+    /// These scripts do not require spaces between words; Hangul is excluded because Korean is space-delimited.
+    static func isCJK(_ value: UInt32) -> Bool {
+        switch value {
+        case 0x2F00...0x2FDF,       // Kangxi Radicals (NFKC maps them to unified ideographs)
+             0x3005, 0x3007,        // Ideographic iteration mark (々) and zero (〇)
+             0x3040...0x309F,       // Hiragana
+             0x30A0...0x30FF,       // Katakana
+             0x3100...0x312F,       // Bopomofo
+             0x31A0...0x31BF,       // Bopomofo Extended
+             0x31F0...0x31FF,       // Katakana Phonetic Extensions
+             0x3400...0x4DBF,       // CJK Unified Ideographs Extension A
+             0x4E00...0x9FFF,       // CJK Unified Ideographs
+             0xF900...0xFAFF,       // CJK Compatibility Ideographs
+             0xFF66...0xFF9F,       // Halfwidth Katakana
+             0x20000...0x2EE5F,     // CJK Unified Ideographs Extensions B–I
+             0x2F800...0x2FA1F,     // CJK Compatibility Ideographs Supplement
+             0x30000...0x323AF:     // CJK Unified Ideographs Extensions G–H
+            true
+        default:
+            false
+        }
+    }
 }
 
 /// What's wrong with the text PDFKit read from a page, when the page's text layer can't be used as it is.

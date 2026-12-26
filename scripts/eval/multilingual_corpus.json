@@ -1,0 +1,431 @@
+{
+  "version": 1,
+  "description": "Deterministic synthetic multilingual (Traditional Chinese, Simplified Chinese, mixed CJK+English, English, Arabic, Bengali) keyword/FTS5 and SearchText evaluation corpus. Contains no personal or cloud data and requires no model download.",
+  "documents": [
+    {
+      "id": "tc-q3-report-spaced",
+      "path": "/eval/docs/2026 第三季 財務 報表.pdf",
+      "kind": "pdf",
+      "segment": "page",
+      "loc": 1,
+      "text": "2026 Q3 報表 摘要：本季營收較去年同期成長百分之十八，毛利率維持在百分之四十二，研發 預算 按計畫執行。"
+    },
+    {
+      "id": "tc-q3-report-continuous",
+      "path": "/eval/docs/年度分析.pdf",
+      "kind": "pdf",
+      "segment": "page",
+      "loc": 2,
+      "text": "我們已完成第三季財務報表的初步審核，整體營運現金流穩定提升，並將於下週董事會報告最新成本控制與毛利率預測結果，所有主管請提前閱讀附件並確認數字無誤。"
+    },
+    {
+      "id": "tc-pdf-sign-tight",
+      "path": "/eval/docs/contract_flow.md",
+      "kind": "doc",
+      "segment": "chunk",
+      "loc": 1,
+      "text": "請所有專案負責人在週五下班前完成PDF簽名流程，確認條款與付款日期後將檔案上傳至法務歸檔資料夾，避免延誤下個月的正式啟動時程。"
+    },
+    {
+      "id": "tc-pdf-sign-spaced",
+      "path": "/eval/docs/簽署指南.txt",
+      "kind": "doc",
+      "segment": "chunk",
+      "loc": 1,
+      "text": "外部合約 PDF 簽名 步驟：先開啟預覽程式檢查金額與甲方名稱，再插入電子印章並匯出唯讀版本。"
+    },
+    {
+      "id": "tc-q3-tight",
+      "path": "/eval/docs/meeting_minutes.md",
+      "kind": "doc",
+      "segment": "chunk",
+      "loc": 1,
+      "text": "會議紀錄：2026年Q3報表更新已完成初稿，下週將針對海外市場營收與行銷費用進行跨部門討論。"
+    },
+    {
+      "id": "tc-fullwidth",
+      "path": "/eval/docs/fullwidth_notes.txt",
+      "kind": "doc",
+      "segment": "chunk",
+      "loc": 1,
+      "text": "Ｑ３　報表　確認事項：請核對（ＰＤＦ：簽名）欄位是否完整，並在週一前回覆財務團隊。"
+    },
+    {
+      "id": "tc-compat-ideograph",
+      "path": "/eval/docs/vehicle_log.txt",
+      "kind": "doc",
+      "segment": "chunk",
+      "loc": 1,
+      "text": "公務車輛維修紀錄與保養時程表，包含更換輪胎、煞車皮與年度檢驗項目，請總務人員定期更新。"
+    },
+    {
+      "id": "tc-kangxi-radical",
+      "path": "/eval/docs/roster.txt",
+      "kind": "doc",
+      "segment": "chunk",
+      "loc": 1,
+      "text": "部門⼈員名單與值班表更新，本週由林工程師負責系統監控與客戶支援窗口。"
+    },
+    {
+      "id": "tc-tax-single",
+      "path": "/eval/docs/tax_guide.md",
+      "kind": "doc",
+      "segment": "chunk",
+      "loc": 1,
+      "text": "年度綜合所得稅申報注意事項，請妥善保留捐贈收據與醫療費用證明以利扣除額計算。"
+    },
+    {
+      "id": "tc-cat-single",
+      "path": "/eval/screenshots/orange_cat.png",
+      "kind": "screenshot",
+      "segment": "ocr",
+      "text": "橘貓 照片 備份 2026-10-12"
+    },
+    {
+      "id": "tc-api-key-spaced",
+      "path": "/eval/docs/developer_setup.md",
+      "kind": "doc",
+      "segment": "chunk",
+      "loc": 1,
+      "text": "本機開發環境設定：請將測試用 API 金鑰 寫入環境變數，切勿提交到公開儲存庫，並定期輪替存取權杖。"
+    },
+    {
+      "id": "tc-api-key-tight",
+      "path": "/eval/docs/sdk_guide.md",
+      "kind": "doc",
+      "segment": "chunk",
+      "loc": 1,
+      "text": "若要呼叫遠端介面，請在設定檔中填入正式環境API金鑰並檢查macOS系統權限是否已允許網路連線。"
+    },
+    {
+      "id": "tc-travel-video",
+      "path": "/eval/videos/kyoto_trip.mp4",
+      "kind": "video",
+      "segment": "name"
+    },
+    {
+      "id": "tc-travel-note",
+      "path": "/eval/docs/kyoto_note.txt",
+      "kind": "doc",
+      "segment": "chunk",
+      "loc": 1,
+      "text": "京都 旅遊 行程整理：清水寺、嵐山竹林與錦市場美食散步路線，住宿安排於烏丸四條附近。"
+    },
+    {
+      "id": "tc-invoice-shot",
+      "path": "/eval/screenshots/receipt_scan.png",
+      "kind": "screenshot",
+      "segment": "ocr",
+      "text": "電子發票 證明聯 統一編號 12345678 咖啡廳 金額 240 元"
+    },
+    {
+      "id": "tc-filename-budget",
+      "path": "/eval/docs/財務部門/年度預算規劃表.xlsx",
+      "kind": "doc",
+      "segment": "name"
+    },
+    {
+      "id": "sc-budget-spaced",
+      "path": "/eval/docs/sc_budget.md",
+      "kind": "doc",
+      "segment": "chunk",
+      "loc": 1,
+      "text": "第二季度 市场 预算 分配方案：重点投入产品研发与线上渠道推广，严格控制差旅开销。"
+    },
+    {
+      "id": "sc-report-continuous",
+      "path": "/eval/docs/sc_summary.txt",
+      "kind": "doc",
+      "segment": "chunk",
+      "loc": 1,
+      "text": "团队已完成本年度财务报表审核工作，各项核心指标均达到预期目标，请部门负责人于下周二提交复盘总结。"
+    },
+    {
+      "id": "sc-contract-spaced",
+      "path": "/eval/docs/sc_contract.txt",
+      "kind": "doc",
+      "segment": "chunk",
+      "loc": 1,
+      "text": "供应商 合同 签署 流程说明：法务审核通过后安排电子签名并归档保存。"
+    },
+    {
+      "id": "tc-distractor-recipe",
+      "path": "/eval/docs/beef_noodle.md",
+      "kind": "doc",
+      "segment": "chunk",
+      "loc": 1,
+      "text": "紅燒牛肉麵食譜：牛腱心川燙後加入薑片、蔥段、豆瓣醬與八角小火慢燉兩小時，起鍋前灑上青蔥與小白菜。"
+    },
+    {
+      "id": "tc-distractor-hiking",
+      "path": "/eval/docs/yangmingshan.md",
+      "kind": "doc",
+      "segment": "chunk",
+      "loc": 1,
+      "text": "陽明山七星山步道健行記錄，清晨從冷水坑登山口出發，沿途雲霧繚繞，氣溫約攝氏十六度，記得攜帶雨具與保暖衣物。"
+    },
+    {
+      "id": "en-incident",
+      "path": "/eval/docs/postmortem_2026.md",
+      "kind": "doc",
+      "segment": "chunk",
+      "loc": 1,
+      "text": "Sunday outage postmortem: payment webhook retries exhausted the connection pool during peak traffic. Fixed by raising queue backoff."
+    },
+    {
+      "id": "en-invoice",
+      "path": "/eval/docs/vendor_invoice.pdf",
+      "kind": "pdf",
+      "segment": "page",
+      "loc": 1,
+      "text": "Invoice INV-88412 for cloud storage and backup services. Total due USD 420.00 payable within thirty days."
+    },
+    {
+      "id": "en-code-id",
+      "path": "/eval/screenshots/booking_code.png",
+      "kind": "screenshot",
+      "segment": "ocr",
+      "text": "Flight confirmation code K7Q2LM Taipei to Tokyo NRT"
+    },
+    {
+      "id": "ar-library",
+      "path": "/eval/docs/ar_note.md",
+      "kind": "doc",
+      "segment": "chunk",
+      "loc": 1,
+      "text": "قَالَ مُحَمَّدٌ إِنَّ الْمَكْتَبَةَ الْعَامَّةَ تُغْلَقُ فِي السَّاعَةِ الثَّامِنَةِ مَسَاءً"
+    },
+    {
+      "id": "ar-petra",
+      "path": "/eval/docs/ar_trip.pdf",
+      "kind": "pdf",
+      "segment": "page",
+      "loc": 2,
+      "text": "زرنا مدينة البتراء الأثرية في جنوب الأردن والتقطنا صورا عند الخزنة."
+    },
+    {
+      "id": "bn-sundarbans",
+      "path": "/eval/docs/bn_trip.txt",
+      "kind": "doc",
+      "segment": "chunk",
+      "loc": 1,
+      "text": "সুন্দরবনে আমরা কুমিরও দেখেছি এবং নদীর পাশে বাঘের পায়ের ছাপ পেয়েছি।"
+    },
+    {
+      "id": "bn-recipe",
+      "path": "/eval/docs/bn_recipe.md",
+      "kind": "doc",
+      "segment": "chunk",
+      "loc": 1,
+      "text": "ইলিশ মাছের সরিষা বাটা রেসিপি: তাজা ইলিশ মাছ হালকা ভেজে সরিষা ও কাঁচামরিচ দিয়ে রান্না করুন।"
+    }
+  ],
+  "queries": [
+    { "q": "報表", "expect": ["tc-q3-report-spaced", "tc-fullwidth", "tc-q3-report-continuous", "tc-q3-tight"], "tag": "tc-spaced" },
+    { "q": "研發 預算", "expect": ["tc-q3-report-spaced"], "tag": "tc-spaced" },
+    { "q": "電子發票", "expect": ["tc-invoice-shot"], "tag": "tc-spaced" },
+    { "q": "京都 旅遊", "expect": ["tc-travel-note"], "tag": "tc-spaced" },
+
+    { "q": "營運現金流", "expect": ["tc-q3-report-continuous"], "tag": "tc-continuous" },
+    { "q": "毛利率預測", "expect": ["tc-q3-report-continuous"], "tag": "tc-continuous" },
+    { "q": "豆瓣醬", "expect": ["tc-distractor-recipe"], "tag": "tc-continuous" },
+    { "q": "冷水坑登山口", "expect": ["tc-distractor-hiking"], "tag": "tc-continuous" },
+
+    { "q": "市场 预算", "expect": ["sc-budget-spaced"], "tag": "sc-spaced" },
+    { "q": "合同 签署", "expect": ["sc-contract-spaced"], "tag": "sc-spaced" },
+
+    { "q": "核心指标", "expect": ["sc-report-continuous"], "tag": "sc-continuous" },
+    { "q": "复盘总结", "expect": ["sc-report-continuous"], "tag": "sc-continuous" },
+
+    { "q": "财务报表", "expect": ["tc-q3-report-continuous"], "tag": "tc-sc-cross" },
+    { "q": "簽署 流程", "expect": ["sc-contract-spaced"], "tag": "tc-sc-cross" },
+    { "q": "預算 方案", "expect": ["sc-budget-spaced"], "tag": "tc-sc-cross" },
+
+    { "q": "Q3 報表", "expect": ["tc-q3-report-spaced", "tc-fullwidth", "tc-q3-tight"], "tag": "mixed-spaced" },
+    { "q": "PDF 簽名", "expect": ["tc-pdf-sign-spaced", "tc-fullwidth", "tc-pdf-sign-tight"], "tag": "mixed-spaced" },
+    { "q": "API 金鑰", "expect": ["tc-api-key-spaced", "tc-api-key-tight"], "tag": "mixed-spaced" },
+
+    { "q": "PDF簽名流程", "expect": ["tc-pdf-sign-tight"], "tag": "mixed-tight" },
+    { "q": "Q3報表更新", "expect": ["tc-q3-tight"], "tag": "mixed-tight" },
+    { "q": "API金鑰", "expect": ["tc-api-key-tight", "tc-api-key-spaced"], "tag": "mixed-tight" },
+    { "q": "macOS系統權限", "expect": ["tc-api-key-tight"], "tag": "mixed-tight" },
+
+    { "q": "Ｑ３　報表", "expect": ["tc-fullwidth", "tc-q3-report-spaced", "tc-q3-tight"], "tag": "fullwidth-norm" },
+    { "q": "ＰＤＦ：簽名", "expect": ["tc-fullwidth", "tc-pdf-sign-spaced", "tc-pdf-sign-tight"], "tag": "fullwidth-norm" },
+    { "q": "車輛維修", "expect": ["tc-compat-ideograph"], "tag": "fullwidth-norm" },
+    { "q": "人員名單", "expect": ["tc-kangxi-radical"], "tag": "fullwidth-norm" },
+
+    { "q": "稅", "expect": ["tc-tax-single"], "tag": "single-char" },
+    { "q": "貓", "expect": ["tc-cat-single"], "tag": "single-char" },
+
+    { "q": "年度預算規劃表", "expect": ["tc-filename-budget"], "tag": "tc-filename" },
+    { "q": "財務部門", "expect": ["tc-filename-budget"], "tag": "tc-filename" },
+
+    { "q": "電子發票 截圖", "expect": ["tc-invoice-shot"], "tag": "tc-kind-hint" },
+    { "q": "kyoto 影片", "expect": ["tc-travel-video"], "tag": "tc-kind-hint" },
+
+    { "q": "webhook connection pool", "expect": ["en-incident"], "tag": "en-control" },
+    { "q": "INV-88412", "expect": ["en-invoice"], "tag": "en-control" },
+    { "q": "K7Q2LM", "expect": ["en-code-id"], "tag": "en-control" },
+
+    { "q": "المكتبة", "expect": ["ar-library"], "tag": "ar-bn-control" },
+    { "q": "الاردن", "expect": ["ar-petra"], "tag": "ar-bn-control" },
+    { "q": "কুমির", "expect": ["bn-sundarbans"], "tag": "ar-bn-control" },
+    { "q": "ইলিশ", "expect": ["bn-recipe"], "tag": "ar-bn-control" }
+  ],
+  "highlightCases": [
+    {
+      "id": "tc-inside-continuous",
+      "text": "我們已完成第三季財務報表的初步審核，整體營運現金流穩定提升。",
+      "term": "報表",
+      "expectMatches": ["報表"],
+      "expectSnippetContains": "«報表»",
+      "category": "cjk-boundary"
+    },
+    {
+      "id": "sc-inside-continuous",
+      "text": "团队已完成本年度财务报表审核工作，各项核心指标均达到预期目标。",
+      "term": "财务报表",
+      "expectMatches": ["财务报表"],
+      "expectSnippetContains": "«财务报表»",
+      "category": "cjk-boundary"
+    },
+    {
+      "id": "tc-mixed-pdf-tight",
+      "text": "請在週五下班前完成PDF簽名流程並歸檔。",
+      "term": "PDF",
+      "expectMatches": ["PDF"],
+      "expectSnippetContains": "«PDF»",
+      "category": "mixed-boundary"
+    },
+    {
+      "id": "tc-mixed-sign-tight",
+      "text": "請在週五下班前完成PDF簽名流程並歸檔。",
+      "term": "簽名",
+      "expectMatches": ["簽名"],
+      "expectSnippetContains": "«簽名»",
+      "category": "mixed-boundary"
+    },
+    {
+      "id": "tc-mixed-q3-tight",
+      "text": "會議紀錄：2026年Q3報表更新已完成初稿。",
+      "term": "Q3",
+      "expectMatches": ["Q3"],
+      "expectSnippetContains": "«Q3»",
+      "category": "mixed-boundary"
+    },
+    {
+      "id": "tc-fullwidth-q3-original",
+      "text": "Ｑ３報表確認事項：請核對（ＰＤＦ：簽名）欄位。",
+      "term": "Q3",
+      "expectMatches": ["Ｑ３"],
+      "expectSnippetContains": "«Ｑ３»",
+      "category": "fullwidth"
+    },
+    {
+      "id": "tc-fullwidth-pdf-original",
+      "text": "Ｑ３報表確認事項：請核對（ＰＤＦ：簽名）欄位。",
+      "term": "PDF",
+      "expectMatches": ["ＰＤＦ"],
+      "expectSnippetContains": "«ＰＤＦ»",
+      "category": "fullwidth"
+    },
+    {
+      "id": "tc-compat-ideograph-match",
+      "text": "公務車輛維修紀錄與保養時程表",
+      "term": "車輛",
+      "expectMatches": ["車輛"],
+      "expectSnippetContains": "«車輛»",
+      "category": "fullwidth"
+    },
+    {
+      "id": "tc-kangxi-radical-match",
+      "text": "部門⼈員名單與值班表更新",
+      "term": "人員",
+      "expectMatches": ["⼈員"],
+      "expectSnippetContains": "«⼈員»",
+      "category": "fullwidth"
+    },
+    {
+      "id": "tc-single-char-match",
+      "text": "年度綜合所得稅申報注意事項",
+      "term": "稅",
+      "expectMatches": ["稅"],
+      "expectSnippetContains": "«稅»",
+      "category": "cjk-boundary"
+    },
+    {
+      "id": "en-no-partial-in-sunday",
+      "text": "Sunday trip: day two in Kyoto",
+      "term": "day",
+      "expectMatches": ["day"],
+      "expectSnippetContains": "«day»",
+      "category": "regression-guard"
+    },
+    {
+      "id": "mixed-no-partial-in-ascii",
+      "text": "請檢查myPDF簽名與yourPDF檔案",
+      "term": "PDF",
+      "expectMatches": [],
+      "expectSnippetContains": null,
+      "category": "regression-guard"
+    },
+    {
+      "id": "ar-hamza-preserved",
+      "text": "زرنا مدينة البتراء الأثرية في جنوب الأردن.",
+      "term": "الاردن",
+      "expectMatches": ["الأردن"],
+      "expectSnippetContains": "«الأردن»",
+      "category": "regression-guard"
+    },
+    {
+      "id": "bn-inflection-preserved",
+      "text": "একটি বড় কুমিরের ছবি",
+      "term": "কুমির",
+      "expectMatches": ["কুমিরের"],
+      "expectSnippetContains": "«কুমিরের»",
+      "category": "regression-guard"
+    }
+  ],
+  "proseCases": [
+    { "text": "我們已完成第三季財務報表的初步審核，整體營運現金流穩定提升。", "expectHasWords": true, "expectHasProse": true, "category": "tc-continuous" },
+    { "text": "团队已完成本年度财务报表审核工作，各项核心指标均达到预期目标。", "expectHasWords": true, "expectHasProse": true, "category": "sc-continuous" },
+    { "text": "請在周五前完成PDF簽名流程", "expectHasWords": true, "expectHasProse": true, "category": "mixed-tight" },
+    { "text": "2026 Q3 報表摘要更新", "expectHasWords": true, "expectHasProse": true, "category": "mixed-spaced" },
+    { "text": "備忘錄", "expectHasWords": true, "expectHasProse": false, "category": "cjk-stub" },
+    { "text": "Q3 報表", "expectHasWords": true, "expectHasProse": false, "category": "cjk-stub" },
+    { "text": "1234567890元", "expectHasWords": false, "expectHasProse": false, "category": "numeric-dump" },
+    { "text": "DEBUG=true", "expectHasWords": true, "expectHasProse": false, "category": "en-stub" },
+    { "text": "Buy milk, eggs and bread tomorrow", "expectHasWords": true, "expectHasProse": true, "category": "en-prose" }
+  ],
+  "snippetLengthCases": [
+    {
+      "id": "long-tc-continuous",
+      "text": "第一段先說明本年度專案背景與研究動機，包含過去兩年各部門在跨語言檔案檢索上的常見痛點與錯誤案例分析，接著進入第二段核心重點：我們已完成第三季財務報表的初步審核，整體營運現金流穩定提升百分之十八，並計畫於下週董事會報告最新成本控制與毛利率預測結果，所有主管請提前閱讀附件並確認數字無誤，最後再補充第四季的招募進度與海外辦公室搬遷時程安排。",
+      "terms": ["報表"],
+      "maxChars": 80
+    }
+  ],
+  "landmarkCases": [
+    {
+      "id": "tc-two-char-unique-page2",
+      "page": 2,
+      "texts": [
+        "年度營運摘要與市場展望報告",
+        "請部門主管於本週五前完成財務報表審核與簽名確認"
+      ],
+      "words": ["報表", "簽名"],
+      "expect": "報表"
+    },
+    {
+      "id": "tc-prefer-unique-over-shared",
+      "page": 2,
+      "texts": [
+        "2026年財務報表總覽與說明",
+        "2026年財務報表附件：電子簽名流程指引"
+      ],
+      "words": ["報表", "簽名"],
+      "expect": "簽名"
+    }
+  ]
+}
