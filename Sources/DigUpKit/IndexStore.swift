@@ -150,7 +150,7 @@ public final class IndexStore {
         try db.query("SELECT rowid, name, body FROM fts") { row in
             let body = row.text(2) ?? ""
             try db.run("INSERT INTO fts_new(rowid, name, body, original) VALUES(?, ?, ?, ?)",
-                       [.int(row.int(0)), .text(SearchText.normalized(row.text(1) ?? ""))] + Self.keywordText(body))
+                       [.int(row.int(0)), .text(SearchText.keywordTokens(row.text(1) ?? ""))] + Self.keywordText(body))
         }
         var garbled = Set<Int64>()
         try db.query("""
@@ -352,7 +352,7 @@ public final class IndexStore {
             try db.run("UPDATE files SET path = ? WHERE id = ?", [.text(path), .int(id)])
             try db.run("""
                 UPDATE fts SET name = ?, body = ? WHERE rowid IN (SELECT id FROM segments WHERE file = ? AND kind = 'name')
-                """, [.text(SearchText.normalized(Self.nameText(path))), .text(SearchText.normalized(Self.folderText(path))),
+                """, [.text(SearchText.keywordTokens(Self.nameText(path))), .text(SearchText.keywordTokens(Self.folderText(path))),
                       .int(id)])
         }
     }
@@ -521,15 +521,15 @@ public final class IndexStore {
 
     /// `body` and `original` for keyword search: the normalized text, and the text as written if that differs.
     static func keywordText(_ text: String) -> [SQLValue] {
-        let normalized = SearchText.normalized(text)
+        let normalized = SearchText.keywordTokens(text)
         return [.text(normalized), normalized == text ? .null : .text(text)]
     }
 
     private func addNameRow(file: Int64, path: String) throws {
         try db.run("INSERT INTO segments(file, kind, modality) VALUES(?, 'name', 'none')", [.int(file)])
         try db.run("INSERT INTO fts(rowid, name, body) VALUES(?, ?, ?)",
-                   [.int(db.lastInsertID), .text(SearchText.normalized(Self.nameText(path))),
-                    .text(SearchText.normalized(Self.folderText(path)))])
+                   [.int(db.lastInsertID), .text(SearchText.keywordTokens(Self.nameText(path))),
+                    .text(SearchText.keywordTokens(Self.folderText(path)))])
     }
 
     private func deleteSegments(of file: Int64, keepingName: Bool) throws {

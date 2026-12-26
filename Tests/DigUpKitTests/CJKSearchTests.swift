@@ -117,6 +117,34 @@ import Testing
         #expect(Landmark.find(page: 2, texts: ["intro", "go now"], words: ["go"]) == nil)
     }
 
+    @Test func continuousMixedAndCrossScriptPhrases() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try IndexStore(directory: folder)
+        let id = try store.insert(Candidate(path: "/docs/年度預算表.txt", kind: .doc,
+                                            size: 1, mtime: 1, inode: 1, device: 1))
+        try store.addSegment(file: id, kind: .chunk, modality: .text, loc: 1,
+                             text: "完成ＰＤＦ簽名後確認财务报表與稅額")
+        let searcher = try Searcher(store: store, loadVectors: false)
+        let parsed = SearchFilter.parse("kind:pdf PDF签名")
+        #expect(parsed.query == "PDF签名")
+        for query in ["PDF签名", "簽名", "財務報表", "稅", "预算"] {
+            let hits = try searcher.search(query, queryVector: nil)
+            #expect(hits.map(\.path) == ["/docs/年度預算表.txt"], "\(query)")
+        }
+        for query in ["報財", "簽後", "DF簽名"] {
+            let hits = try searcher.search(query, queryVector: nil)
+            #expect(hits.isEmpty, "\(query)")
+        }
+        #expect(SearchText.snippet("完成ＰＤＦ簽名後", terms: ["PDF签名"]) == "完成«ＰＤＦ簽名»後")
+        #expect(Searcher.terms("a I 稅") == ["稅"])
+        // Simulate a legacy row without character boundaries.
+        try store.db.execute("UPDATE fts SET body = '舊版資料' WHERE body != ''")
+        let legacy = try searcher.search("舊版資料", queryVector: nil)
+        #expect(legacy.count == 1)
+    }
+
     @Test func spacedCompatibilityAndFullwidthTermsMatchInIndexStore() throws {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("DigUpCJKTests-\(UUID().uuidString)")

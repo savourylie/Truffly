@@ -90,3 +90,27 @@ Unit tests covering these cases live in [`Tests/DigUpKitTests/CJKSearchTests.swi
 4. **Single-character CJK queries:** `Searcher.terms` discards terms shorter than 2 Unicode scalars, dropping valid single-character queries such as `稅` or `貓`. Once CJK tokenization exists, evaluate allowing single CJK ideographs (likely with tighter ranking or phrase context to prevent posting-list blowup).
 5. **Chinese stopwords and kind hints:** Queries such as `電子發票 截圖` and `kyoto 影片` still emit `"截圖"` and `"影片"` into `ftsQuery` because Chinese kind words and common particles (`的`, `在`, `是`, `我`, `找`) are absent from `Searcher.kindWords` and `Searcher.stopwords`. They pass R@1 in this small corpus only because 1 of 2 terms satisfies the 50% coverage gate.
 6. **Filename-segment excerpts:** When a `name` row outranks body segments (`bm25(fts, 3.0, 1.0)`), `topExcerpt` falls back to folder names (e.g., `eval docs 財務部門`) or `nil` rather than the matching body chunk. Consider refining excerpt selection in Wave 2 when a body segment also matches.
+
+## Wave 2c results
+
+On the same 28 synthetic documents and 39 queries, the release runner measured
+23/39 first-place hits on `a9b4981` and 38/39 with character phrases. Recall at
+five rose from 23/39 to 39/39. MRR rose from 0.59 to 0.99. The expected document
+for `财务报表` ranked second behind a filename containing the same words separated
+by whitespace. Continuous Chinese improved from 1/6 to 6/6 at rank one, tight
+mixed queries from 0/4 to 4/4, and cross-script queries from 0/3 to 2/3.
+English (3/3) and Arabic/Bengali (4/4) retained all first-place hits.
+
+The runner times only calls to search. Median total time across nine fresh
+processes per release binary was 9.731 ms before and 17.348 ms after for all
+39 queries, including the additional hits and excerpts. Restricting the JSON
+queries to `en-control` while retaining every document gave 2.460 and 2.503 ms
+for three queries. These tiny fixtures do not predict large-index latency.
+
+New FTS writes separate CJK characters and fold Traditional Chinese to Simplified
+using Foundation when available. Quoted phrases keep order and adjacency across
+ASCII/CJK boundaries. FTS punctuation and whitespace can also separate adjacent
+tokens. Simplification can conflate distinct characters. More postings and
+stored originals may increase index size. Existing schema-5 rows remain searchable
+through the legacy token alternative. Reindex existing files to obtain full
+substring and cross-script coverage. No automatic rebuild or migration runs.

@@ -175,8 +175,11 @@ func runEval() throws {
     var queryResults: [EvalReport.QueryResult] = []
 
     print("=== Keyword / FTS5 Retrieval Eval (no model, user_version = 5) ===")
+    var searchSeconds = 0.0
     for query in corpus.queries {
+        let start = ProcessInfo.processInfo.systemUptime
         let hits = try searcher.search(query.q, queryVector: nil, limit: 10)
+        searchSeconds += ProcessInfo.processInfo.systemUptime - start
         let expectedPaths = Set(query.expect.compactMap { pathByID[$0] })
         let rank = hits.firstIndex { expectedPaths.contains($0.path) }.map { $0 + 1 }
 
@@ -230,6 +233,7 @@ func runEval() throws {
     }
 
     // 2. SearchText.matches + SearchText.snippet highlight checks
+    print(String(format: "Search time for %d queries (ms) %.3f", corpus.queries.count, searchSeconds * 1000))
     print("\n=== SearchText Highlight & Snippet Checks ===")
     var highlightChecks: [EvalReport.CheckResult] = []
     for c in corpus.highlightCases {
