@@ -418,51 +418,120 @@ public final class Indexer {
     /// (no re-embedding), and files that are gone or newly excluded are removed.
     public func sync(_ roots: [URL], progress: ((CrawlProgress) -> Void)? = nil) throws -> SyncSummary {
         let crawl = Crawler.crawl(roots, options: options, progress: progress)
-        let existing = try store.files(under: roots.map { $0.standardizedFileURL.path })
-        var byPath: [String: FileRecord] = [:]
-        var byInode: [String: FileRecord] = [:]
-        for file in existing {
-            byPath[file.path] = file
-            byInode["\(file.device):\(file.inode)"] = file
-        }
-        let seen = Set(crawl.candidates.map(\.path))
-        var movedFrom = Set<String>()
+        return try reconcile(crawl, roots: roots)
+    }
+
+    /// Lightweight metadata kept only for indexed rows absent from the current crawl (move targets or deletions).
+    private struct UnmatchedRow {
+        let id: Int64
+        let size: Int64
+        let mtime: Double
+        let inode: UInt64
+        let device: UInt64
+        let canDelete: Bool
+        var moved = false
+    }
+
+    /// Reconciles `crawl` against the database via a sorted merge scan over the UNIQUE `path` index, avoiding
+    /// simultaneously holding `existing`, `byPath`, `byInode`, and `seen` in memory on large libraries.
+    /// `crawl.candidates` paths must be unique (guaranteed by `Crawler.crawl`).
+    func reconcile(_ crawl: CrawlReport, roots: [URL]) throws -> SyncSummary {
+        let candidates = crawl.candidates
+        let rootPaths = roots.map { $0.standardizedFileURL.path }
+        // A root that went away while it was being walked (a drive ejected mid-crawl) looked emptier than it is:
+        // keep its rows rather than take that for "deleted".
+        let vanished = rootPaths
+            .filter { !FileManager.default.fileExists(atPath: $0) }
+            .map { $0.hasSuffix("/") ? $0 : $0 + "/" }
         var summary = SyncSummary(crawl: crawl)
+
         try store.db.transaction {
-            for file in crawl.candidates {
-                if let row = byPath[file.path] {
-                    if row.size != file.size || abs(row.mtime - file.mtime) > 0.001 || row.kind != file.kind {
-                        try store.requeue(row.id, as: file)
-                        summary.changed += 1
-                        summary.queued.append(row.id)
-                    } else if row.state == "failed", row.detail?.hasPrefix("in the cloud:") == true {
-                        // A download that failed (offline, timed out) left the file as it was: try it again now,
-                        // rather than wait for the file itself to change. (`fetchCloud` only.)
-                        try store.requeue(row.id, as: file)
-                        summary.retried += 1
-                        summary.queued.append(row.id)
-                    } else {
-                        summary.unchanged += 1
+            var toRequeue: [(id: Int64, candidateIndex: Int, isRetry: Bool)] = []
+            var unmatchedCandidates: [Int] = []
+            var unmatchedDB: [UnmatchedRow] = []
+
+            // Scope the sorted index array so it is released before applying mutations and move/delete passes.
+            do {
+                var order = Array(candidates.indices)
+                order.sort { Self.compareUTF8(candidates[$0].path, candidates[$1].path) < 0 }
+                var nextCandidate = 0
+
+                try store.forEachSyncEntry(under: rootPaths) { row in
+                    while nextCandidate < order.count {
+                        let candidateIndex = order[nextCandidate]
+                        let file = candidates[candidateIndex]
+                        let cmp = Self.compareUTF8(file.path, row.path)
+                        if cmp < 0 {
+                            unmatchedCandidates.append(candidateIndex)
+                            nextCandidate += 1
+                            continue
+                        }
+                        if cmp == 0 {
+                            if row.size != file.size || abs(row.mtime - file.mtime) > 0.001 || row.kind != file.kind {
+                                toRequeue.append((id: row.id, candidateIndex: candidateIndex, isRetry: false))
+                            } else if row.retryCloud {
+                                // A download that failed (offline, timed out) left the file as it was: try it again
+                                // now, rather than wait for the file itself to change. (`fetchCloud` only.)
+                                toRequeue.append((id: row.id, candidateIndex: candidateIndex, isRetry: true))
+                            } else {
+                                summary.unchanged += 1
+                            }
+                            nextCandidate += 1
+                            return
+                        }
+                        break
                     }
-                } else if let row = byInode["\(file.device):\(file.inode)"], !seen.contains(row.path),
-                          !movedFrom.contains(row.path), row.size == file.size, abs(row.mtime - file.mtime) < 0.001 {
-                    try store.move(row.id, to: file.path)
-                    movedFrom.insert(row.path)
-                    summary.moved += 1
-                } else {
-                    summary.queued.append(try store.insert(file))
-                    summary.added += 1
+                    let canDelete = vanished.isEmpty || !vanished.contains(where: { row.path.hasPrefix($0) })
+                    if canDelete || !candidates.isEmpty {
+                        unmatchedDB.append(UnmatchedRow(id: row.id, size: row.size, mtime: row.mtime,
+                                                        inode: row.inode, device: row.device, canDelete: canDelete))
+                    }
+                }
+
+                while nextCandidate < order.count {
+                    unmatchedCandidates.append(order[nextCandidate])
+                    nextCandidate += 1
                 }
             }
-            // A root that went away while it was being walked (a drive ejected mid-crawl) looked emptier than it is:
-            // keep its rows rather than take that for "deleted".
-            let vanished = roots.map { $0.standardizedFileURL.path }
-                .filter { !FileManager.default.fileExists(atPath: $0) }.map { $0.hasSuffix("/") ? $0 : $0 + "/" }
-            for row in existing where !seen.contains(row.path) && !movedFrom.contains(row.path)
-                && !vanished.contains(where: { row.path.hasPrefix($0) }) {
+
+            // Apply changed and retried rows first, then release `toRequeue` before sorting unmatched rows.
+            for item in toRequeue {
+                try store.requeue(item.id, as: candidates[item.candidateIndex])
+                if item.isRetry {
+                    summary.retried += 1
+                } else {
+                    summary.changed += 1
+                }
+                summary.queued.append(item.id)
+            }
+            toRequeue.removeAll(keepingCapacity: false)
+
+            // Match unmatched candidates against unmatched indexed rows by (device, inode) without a String-keyed map.
+            if !unmatchedCandidates.isEmpty {
+                if !unmatchedDB.isEmpty {
+                    unmatchedDB.sort { ($0.device, $0.inode) < ($1.device, $1.inode) }
+                }
+                for candidateIndex in unmatchedCandidates {
+                    let file = candidates[candidateIndex]
+                    if let match = Self.lastInodeIndex(device: file.device, inode: file.inode, in: unmatchedDB),
+                       !unmatchedDB[match].moved, unmatchedDB[match].size == file.size,
+                       abs(unmatchedDB[match].mtime - file.mtime) < 0.001 {
+                        unmatchedDB[match].moved = true
+                        try store.move(unmatchedDB[match].id, to: file.path)
+                        summary.moved += 1
+                    } else {
+                        summary.queued.append(try store.insert(file))
+                        summary.added += 1
+                    }
+                }
+                unmatchedCandidates.removeAll(keepingCapacity: false)
+            }
+
+            for row in unmatchedDB where !row.moved && row.canDelete {
                 try store.delete(row.id)
                 summary.removed += 1
             }
+            unmatchedDB.removeAll(keepingCapacity: false)
         }
         #if os(macOS)
         if !options.code, summary.removed + summary.changed + summary.moved > 0 {
@@ -470,6 +539,50 @@ public final class Indexer {
         }
         #endif
         return summary
+    }
+
+    /// Compares two strings by raw UTF-8 bytes, matching SQLite's `BINARY` collation (`ORDER BY path`).
+    private static func compareUTF8(_ lhs: String, _ rhs: String) -> Int {
+        if let result = lhs.utf8.withContiguousStorageIfAvailable({ a in
+            rhs.utf8.withContiguousStorageIfAvailable { b in
+                let shared = min(a.count, b.count)
+                for i in 0..<shared where a[i] != b[i] {
+                    return a[i] < b[i] ? -1 : 1
+                }
+                return a.count < b.count ? -1 : (a.count > b.count ? 1 : 0)
+            }
+        }), let cmp = result {
+            return cmp
+        }
+        var a = lhs.utf8.makeIterator()
+        var b = rhs.utf8.makeIterator()
+        while true {
+            switch (a.next(), b.next()) {
+            case (nil, nil): return 0
+            case (nil, _): return -1
+            case (_, nil): return 1
+            case let (x?, y?) where x != y: return x < y ? -1 : 1
+            default: continue
+            }
+        }
+    }
+
+    /// Returns the last index in `rows` (sorted by `(device, inode)`) matching `(device, inode)`, or nil.
+    private static func lastInodeIndex(device: UInt64, inode: UInt64, in rows: [UnmatchedRow]) -> Int? {
+        var low = 0
+        var high = rows.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            let row = rows[mid]
+            if row.device < device || (row.device == device && row.inode <= inode) {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        let candidate = low - 1
+        guard candidate >= 0, rows[candidate].device == device, rows[candidate].inode == inode else { return nil }
+        return candidate
     }
 
     // MARK: Run
