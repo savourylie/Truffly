@@ -61,6 +61,9 @@ public final class FileFetcher: NSObject, URLSessionDataDelegate, @unchecked Sen
         configuration.timeoutIntervalForRequest = 60     // no bytes for a minute: fail, then retry from here
         configuration.timeoutIntervalForResource = 7 * 24 * 3600
         configuration.urlCache = nil
+        configuration.urlCredentialStorage = nil
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
@@ -77,9 +80,19 @@ public final class FileFetcher: NSObject, URLSessionDataDelegate, @unchecked Sen
         session?.invalidateAndCancel()
     }
 
+    static func allowsRedirect(to url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443, let host = url.host?.lowercased() else { return false }
+        return host == "huggingface.co" || host.hasSuffix(".huggingface.co") || host.hasSuffix(".hf.co")
+    }
+
     // Hugging Face redirects to its CDN; the range has to come along.
     public func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        guard let url = request.url, Self.allowsRedirect(to: url) else {
+            problem = ("Unexpected model download redirect", false)
+            return completionHandler(nil)
+        }
         var request = request
         if let range = task.originalRequest?.value(forHTTPHeaderField: "Range") {
             request.setValue(range, forHTTPHeaderField: "Range")
@@ -94,6 +107,7 @@ public final class FileFetcher: NSObject, URLSessionDataDelegate, @unchecked Sen
     public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if problem != nil { return completionHandler(.cancel) }
         switch status {
         case 206:
             let range = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Range") ?? ""
@@ -125,6 +139,11 @@ public final class FileFetcher: NSObject, URLSessionDataDelegate, @unchecked Sen
     }
 
     public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard Int64(data.count) <= file.bytes - written else {
+            problem = ("The download exceeded the expected model size", false)
+            dataTask.cancel()
+            return
+        }
         do {
             try handle?.write(contentsOf: data)
             written += Int64(data.count)

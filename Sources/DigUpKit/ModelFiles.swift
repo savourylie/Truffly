@@ -59,6 +59,15 @@ public enum ModelFiles {
         all.filter { !FileManager.default.fileExists(atPath: folder.appendingPathComponent($0.name).path) }
     }
 
+    /// Recheck installed bytes before the native parser sees them, including files from shared caches.
+    public static func matches(_ file: File, at url: URL) -> Bool {
+        let resolved = url.resolvingSymlinksInPath()
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: resolved.path),
+              attributes[.type] as? FileAttributeType == .typeRegular,
+              (attributes[.size] as? NSNumber)?.int64Value == file.bytes else { return false }
+        return (try? sha256(of: resolved)) == file.sha256
+    }
+
     /// The SHA-256 of a file as lowercase hex, read in 8 MB pieces (a 555 MB file takes about half a second).
     public static func sha256(of url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)

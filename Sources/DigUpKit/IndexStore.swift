@@ -69,7 +69,12 @@ public final class IndexStore {
     public let file: URL
 
     public init(directory: URL, file name: String = IndexStore.mainFile) throws {
+        #if os(macOS)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        #else
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        #endif
         self.directory = directory
         file = directory.appendingPathComponent(name)
         db = try Database(path: file.path)
