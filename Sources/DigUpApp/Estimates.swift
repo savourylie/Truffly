@@ -27,7 +27,7 @@ nonisolated struct FolderEstimate: Identifiable, Sendable {
 
 enum Estimates {
     /// The app's index folder: the helper estimates with what indexing has measured on this Mac (`MeasuredCosts`, kept
-    /// there), and keeps its speed check there the first time.
+    /// there). Background calibration runs in the indexing helper.
     nonisolated(unsafe) static var indexDirectory: URL?
 
     /// Estimates each folder in turn, leaving out what's skipped, calling `update` (on the main actor) as each one
