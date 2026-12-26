@@ -411,6 +411,7 @@ struct SearchWindowView: View {
             }
             .padding(.leading, 78)   // beside the window buttons
             .frame(height: 52)
+            SearchFilterBar(query: $search.query)
             KindFilters(search: search, showsCode: model.hasCode)
         }
         .padding(.horizontal, 14)
