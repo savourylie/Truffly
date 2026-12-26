@@ -838,12 +838,16 @@ public final class Searcher {
 
     /// The content words of a query, normalized as keyword search keeps its text (`SearchText`). Kind words
     /// ("screenshot", "video") and stopwords are dropped: they describe what to look for, not what's in it. Words of
-    /// two letters or more count; a Bengali letter with its vowel sign ("মা") is two.
+    /// two letters or more and single CJK characters count; a Bengali letter with its vowel sign ("মা") is two.
     public static func terms(_ text: String) -> [String] {
         var seen = Set<String>()
         return SearchText.normalized(text).lowercased()
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { $0.unicodeScalars.count >= 2 && !stopwords.contains($0) && seen.insert($0).inserted }
+            .filter { word in
+                guard let first = word.unicodeScalars.first else { return false }
+                return (Script.isCJK(first.value) || word.unicodeScalars.count >= 2)
+                    && !stopwords.contains(word) && seen.insert(word).inserted
+            }
     }
 
     /// FTS5 patterns for the query's words: quoted, and as prefixes for the last word while it's being typed and for
@@ -852,7 +856,12 @@ public final class Searcher {
     static func patterns(_ terms: [String], prefixLast: Bool) -> [String] {
         terms.enumerated().map { index, term in
             let prefix = (prefixLast && index == terms.count - 1) || SearchText.inflects(term)
-            return "\"\(term)\"" + (prefix ? "*" : "")
+            let suffix = prefix ? "*" : ""
+            let legacy = "\"\(term)\"" + suffix
+            guard term.unicodeScalars.contains(where: { Script.isCJK($0.value) }) else { return legacy }
+            // One coverage vote per phrase. Keep the original token for pre-existing indexes.
+            let phrase = SearchText.keywordTokens(term)
+            return phrase == term ? legacy : "\"\(phrase)\"" + suffix + " OR " + legacy
         }
     }
 

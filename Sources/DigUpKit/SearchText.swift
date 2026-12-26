@@ -24,6 +24,26 @@ public enum SearchText {
         return String(scalars)
     }
 
+    // Keep display normalization and filter parsing independent of FTS token boundaries.
+    static func keywordTokens(_ text: String) -> String {
+        let value = normalized(text)
+        guard value.unicodeScalars.contains(where: { Script.isCJK($0.value) }) else { return value }
+        var result = String.UnicodeScalarView()
+        var previousCJK = false
+        for scalar in simplified(value).unicodeScalars {
+            let cjk = Script.isCJK(scalar.value)
+            if (previousCJK || cjk), !result.isEmpty { result.append(" ") }
+            result.append(scalar)
+            previousCJK = cjk
+        }
+        return String(result)
+    }
+
+    private static func simplified(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { Script.isCJK($0.value) }) else { return text }
+        return text.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? text
+    }
+
     /// True for words of scripts that attach endings to words (Bengali, Hindi, Arabic): keyword search matches them as
     /// prefixes, so "কুমির" finds "কুমিরও" and "مدرس" finds "مدرسة".
     public static func inflects(_ word: String) -> Bool {
@@ -72,9 +92,9 @@ public enum SearchText {
     /// continuous Chinese/Japanese text and tight mixed phrases (like "PDF" in "PDF簽名") still match and highlight.
     /// For marking matches on what's shown (it never splits a letter from its vowel sign).
     public static func matches(of word: String, in text: String) -> [Range<String.Index>] {
-        let needle = normalized(word).lowercased()
+        let needle = simplified(normalized(word).lowercased())
         guard !needle.isEmpty else { return [] }
-        let folded = Folded(text)
+        let folded = Folded(text, simplify: needle.unicodeScalars.contains { Script.isCJK($0.value) })
         let haystack = folded.text as NSString
         let prefix = inflects(word)
         var found: [Range<String.Index>] = []
@@ -166,7 +186,7 @@ public enum SearchText {
         private let origin: [String.Index]
         private let source: String
 
-        init(_ source: String) {
+        init(_ source: String, simplify: Bool) {
             self.source = source
             var text = "", origin: [String.Index] = []
             var index = source.startIndex
@@ -176,7 +196,9 @@ public enum SearchText {
                 origin += Array(repeating: index, count: piece.utf16.count)
                 index = source.index(after: index)
             }
-            self.text = text
+            // Preserve the UTF-16 origin map if a platform transform changes length.
+            let folded = simplify ? simplified(text) : text
+            self.text = folded.utf16.count == origin.count ? folded : text
             self.origin = origin
         }
 
