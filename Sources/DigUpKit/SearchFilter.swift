@@ -128,12 +128,13 @@ public struct SearchFilter: Sendable, Equatable {
 
     // MARK: - Tokenizing
 
-    private struct Token {
+    fileprivate struct Token {
+        let range: Range<String.Index>
         let raw: String
         let hasUnclosedQuote: Bool
     }
 
-    private static func tokenize(_ query: String) -> [Token] {
+    fileprivate static func tokenize(_ query: String) -> [Token] {
         var tokens: [Token] = []
         var index = query.startIndex
         let end = query.endIndex
@@ -170,7 +171,7 @@ public struct SearchFilter: Sendable, Equatable {
                 }
             }
 
-            tokens.append(Token(raw: String(query[start..<index]), hasUnclosedQuote: inQuotes))
+            tokens.append(Token(range: start..<index, raw: String(query[start..<index]), hasUnclosedQuote: inQuotes))
         }
 
         return tokens
@@ -215,7 +216,7 @@ public struct SearchFilter: Sendable, Equatable {
 
     private static let structuredKeys: Set<String> = ["kind", "type", "after", "before", "size", "in", "folder"]
 
-    private static func apply(_ raw: String, to filter: inout SearchFilter, calendar: Calendar) -> Bool {
+    fileprivate static func apply(_ raw: String, to filter: inout SearchFilter, calendar: Calendar) -> Bool {
         if raw.hasPrefix("-") {
             return applyExclusion(String(raw.dropFirst()), to: &filter)
         }
@@ -526,5 +527,48 @@ public struct SearchFilter: Sendable, Equatable {
             }
         }
         return true
+    }
+}
+
+/// Keep source ranges alongside the original text. Parsed bounds alone lose aliases,
+/// repeated constraints, quoting and whitespace.
+package struct FilterQuery {
+    private let source: String
+    private let ranges: [Range<String.Index>]
+    private let unfinished: Bool
+
+    package init(_ source: String) {
+        self.source = source
+        let tokens = SearchFilter.tokenize(source)
+        unfinished = tokens.last?.hasUnclosedQuote == true
+        var filter = SearchFilter()
+        let calendar = Calendar.current
+        ranges = tokens.compactMap { token in
+            guard !token.hasUnclosedQuote,
+                  SearchFilter.apply(token.raw, to: &filter, calendar: calendar) else { return nil }
+            return token.range
+        }
+    }
+
+    package var chips: [String] { ranges.map { String(source[$0]) } }
+
+    package func removing(_ index: Int) -> String {
+        let range = ranges[index]
+        var left = source[..<range.lowerBound]
+        var right = source[range.upperBound...]
+        if right.first == " " { right = right.dropFirst() }
+        else if left.last == " " { left = left.dropLast() }
+        return String(left) + right
+    }
+
+    package func adding(_ token: String) -> String {
+        if unfinished { return token + " " + source }
+        return source + (source.isEmpty ? "" : " ") + token
+    }
+
+    package static func folder(_ path: String, excluding: Bool) -> String {
+        let escaped = path.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return (excluding ? "-in:" : "in:") + "\"" + escaped + "\""
     }
 }
