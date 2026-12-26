@@ -17,6 +17,8 @@ The 97 alerts represented 96 advisory IDs. The Python reference worker accounted
 
 ## macOS release checks
 
+For current commands and channel policy, see [macOS packaging](macos-packaging.md). The following records the earlier review.
+
 - Run `./build.sh`, `scripts/check-truffly.sh` and `swift test --no-parallel`. Pass a local model directory to the check script for an isolated index and search test.
 - The local ad hoc package must pass development checks and fail `RELEASE=1 scripts/check-truffly.sh`. Release mode requires a timestamp and matching Developer ID Application teams on both executables. The check verifies the bundle identity, hardened runtime, acknowledgements and absence of legacy update settings and unexpected payloads.
 - GitHub reported no open secret scanning alerts at review time. Push protection and Dependabot security updates were enabled. Required main checks were macos, linux and shell.
