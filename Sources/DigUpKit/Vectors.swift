@@ -22,6 +22,11 @@ enum Vectors {
 final class VectorStorage: @unchecked Sendable {
     static let blockRows = 1024
     static let parallelThreshold = 32_768
+    #if canImport(Accelerate)
+    static let defaultParallelEnabled = true
+    #else
+    static let defaultParallelEnabled = false
+    #endif
     let rows: Int
     let workers: Int
     let halves: UnsafeMutablePointer<Float16>   // rows × dimension
@@ -29,16 +34,34 @@ final class VectorStorage: @unchecked Sendable {
     private let raw: UnsafeMutableRawPointer
     private let bytes: Int
 
-    init?(rows: Int) {
+    /// Resolves the worker count for scoring `rows` vectors under a ceiling of `maxWorkers`.
+    ///
+    /// Returns `1` below `parallelThreshold` or when `parallelEnabled` is false (portable builds without Accelerate).
+    /// Otherwise clamps `maxWorkers` to `>= 1` and caps it at `min(cores, max(2, cores / 2))` (where
+    /// `cores = max(1, processorCount)`): keeping half the logical cores busy (at least 2 on multi-core machines)
+    /// avoids oversubscribing E-cores and avoids spawning extra threads on 1-core machines. With `.balanced`
+    /// (`maxWorkers = 8`) this matches `min(8, max(2, activeProcessorCount / 2))` on all machines with `>= 2` cores.
+    static func resolvedWorkers(rows: Int,
+                                maxWorkers: Int,
+                                processorCount: Int = ProcessInfo.processInfo.activeProcessorCount,
+                                parallelEnabled: Bool = defaultParallelEnabled) -> Int {
+        guard parallelEnabled, rows >= Self.parallelThreshold else { return 1 }
+        let requested = max(1, maxWorkers)
+        let cores = max(1, processorCount)
+        let hardwareCap = min(cores, max(2, cores / 2))
+        return min(requested, hardwareCap)
+    }
+
+    /// Allocates `rows` float16 vectors plus up to `resolvedWorkers(rows:maxWorkers:)` float32 scratch blocks.
+    convenience init?(rows: Int, maxWorkers: Int = PerformanceMode.balanced.profile.maxScoreWorkers) {
+        self.init(rows: rows, scratchWorkers: Self.resolvedWorkers(rows: rows, maxWorkers: maxWorkers))
+    }
+
+    /// Allocates `rows` float16 vectors plus `scratchWorkers` (clamped to `>= 1`) float32 scratch blocks.
+    /// Untouched scratch blocks remain unallocated physical pages on anonymous `mmap` until a query writes to them.
+    init?(rows: Int, scratchWorkers: Int) {
         guard rows > 0 else { return nil }
-        #if canImport(Accelerate)
-        // Half the logical core count capped at 8 keeps P-cores busy without oversubscribing E-cores.
-        let workers = rows >= Self.parallelThreshold
-            ? min(8, max(2, ProcessInfo.processInfo.activeProcessorCount / 2))
-            : 1
-        #else
-        let workers = 1
-        #endif
+        let workers = max(1, scratchWorkers)
         let halfBytes = rows * Vectors.dimension * MemoryLayout<Float16>.stride
         let blockBytes = workers * Self.blockRows * Vectors.dimension * MemoryLayout<Float>.stride
         bytes = halfBytes + blockBytes

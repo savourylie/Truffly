@@ -148,6 +148,7 @@ nonisolated final class Engine: @unchecked Sendable {
     private var encoderIdleSeconds: Double
     private var vectorIdleSeconds: Double
     private var minLargeReloadInterval: Double
+    private var maxScoreWorkers: Int
     private var resourceSignals: ResourceSignals
     private var activeDecision: ResourceDecision
     private var searchPanelOpen = false
@@ -207,6 +208,7 @@ nonisolated final class Engine: @unchecked Sendable {
         encoderIdleSeconds = settings.encoderIdleSeconds
         vectorIdleSeconds = settings.vectorIdleSeconds
         minLargeReloadInterval = settings.performanceMode.profile.minReloadIntervalSeconds
+        maxScoreWorkers = settings.performanceMode.profile.maxScoreWorkers
         roots = settings.roots
         excluded = settings.excludedFolders
         excludedTypes = settings.excludedTypes
@@ -441,7 +443,8 @@ nonisolated final class Engine: @unchecked Sendable {
         do {
             // Keyword search only until the panel opens: the vectors load then, and leave with the query encoder.
             let store = try IndexStore(directory: indexDirectory)
-            let searcher = try Searcher(store: store, loadVectors: false)
+            let workers = lock.withLock { maxScoreWorkers }
+            let searcher = try Searcher(store: store, loadVectors: false, maxScoreWorkers: workers)
             self.searcher = searcher
             searchStore = store
             if let counts = try? store.counts() { apply(counts) }
@@ -459,7 +462,8 @@ nonisolated final class Engine: @unchecked Sendable {
     private func openCodeSearcher() {
         do {
             let store = try IndexStore(directory: indexDirectory, file: IndexStore.codeFile)
-            codeSearcher = try Searcher(store: store, loadVectors: false)
+            let workers = lock.withLock { maxScoreWorkers }
+            codeSearcher = try Searcher(store: store, loadVectors: false, maxScoreWorkers: workers)
             codeStore = store
             if let counts = try? store.counts() { applyCode(counts) }
         } catch {
@@ -1010,13 +1014,18 @@ nonisolated final class Engine: @unchecked Sendable {
             if !hasCustomEncoderIdle { encoderIdleSeconds = profile.encoderIdleSeconds }
             if !hasCustomVectorIdle { vectorIdleSeconds = min(encoderIdleSeconds, profile.vectorIdleSeconds) }
             minLargeReloadInterval = profile.minReloadIntervalSeconds
+            maxScoreWorkers = profile.maxScoreWorkers
             let current = ResourcePolicy.evaluate(resourceSignals, mode: mode)
             activeDecision = current
             return current == previous ? nil : (previous, current)
         }
         log("performance mode: \(mode.rawValue) (vectors \(Int(lock.withLock { vectorIdleSeconds })) s · "
-            + "encoder \(Int(lock.withLock { encoderIdleSeconds })) s · reload >= \(Int(profile.minReloadIntervalSeconds)) s)")
+            + "encoder \(Int(lock.withLock { encoderIdleSeconds })) s · reload >= \(Int(profile.minReloadIntervalSeconds)) s · "
+            + "score workers <= \(profile.maxScoreWorkers))")
         searchQueue.async { [self] in
+            let workers = lock.withLock { maxScoreWorkers }
+            searcher?.setMaxScoreWorkers(workers)
+            codeSearcher?.setMaxScoreWorkers(workers)
             if searcher?.vectorsLoaded == true || codeSearcher?.vectorsLoaded == true {
                 scheduleVectorRelease()
             }
@@ -1289,9 +1298,10 @@ nonisolated final class Engine: @unchecked Sendable {
             }
             guard let generation else { return }
             let directory = indexDirectory
+            let snapshotWorkers = lock.withLock { maxScoreWorkers }
             preloadQueue.async { [weak self] in
                 let started = Date()
-                let result = Result { try Searcher.loadSnapshot(directory: directory) }
+                let result = Result { try Searcher.loadSnapshot(directory: directory, maxWorkers: snapshotWorkers) }
                 guard let self else { return }
                 self.searchQueue.async { [self] in
                     let stillWanted = self.lock.withLock {
