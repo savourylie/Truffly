@@ -250,6 +250,67 @@ public final class IndexStore {
         return out
     }
 
+    /// Non-overlapping, UTF-8 byte-sorted path ranges covering every file under `roots` (including resolved spellings).
+    static func mergedPathRanges(under roots: [String]) -> [(from: String, to: String)] {
+        var ranges = roots
+            .filter { root in !roots.contains(where: { FolderSelection.isInside(root, $0) }) }
+            .flatMap(pathRanges(under:))
+        ranges.sort { $0.from.utf8.lexicographicallyPrecedes($1.from.utf8) }
+        var merged: [(from: String, to: String)] = []
+        for range in ranges {
+            if let last = merged.last, !last.to.utf8.lexicographicallyPrecedes(range.from.utf8) {
+                if last.to.utf8.lexicographicallyPrecedes(range.to.utf8) {
+                    merged[merged.count - 1].to = range.to
+                }
+            } else {
+                merged.append(range)
+            }
+        }
+        return merged
+    }
+
+    /// Lightweight row metadata yielded sequentially by `forEachSyncEntry(under:_:)` so `Indexer.sync()` never retains
+    /// full `FileRecord` arrays or `state`/`detail` strings for unchanged files.
+    struct SyncEntry {
+        let id: Int64
+        let path: String
+        let kind: FileKind
+        let size: Int64
+        let mtime: Double
+        let inode: UInt64
+        let device: UInt64
+        /// True when `state == "failed"` and `detail` starts with `"in the cloud:"` (retried on the next sync).
+        let retryCloud: Bool
+    }
+
+    /// Streams files under `roots` in strict UTF-8 byte order (SQLite's `BINARY` collation) via the UNIQUE `path`
+    /// index. Overlapping roots and alternate path spellings are merged so each row is visited exactly once.
+    func forEachSyncEntry(under roots: [String], _ body: (SyncEntry) throws -> Void) throws {
+        let ranges = Self.mergedPathRanges(under: roots)
+        let sql = """
+            SELECT id, path, kind, size, mtime, inode, device,
+                   CASE WHEN state = 'failed' THEN detail ELSE NULL END
+            FROM files
+            WHERE path >= ? AND path < ?
+            ORDER BY path
+            """
+        for range in ranges {
+            try db.query(sql, [.text(range.from), .text(range.to)]) { row in
+                let retryCloud = row.text(7)?.hasPrefix("in the cloud:") == true
+                try body(SyncEntry(
+                    id: row.int(0),
+                    path: row.text(1) ?? "",
+                    kind: FileKind(rawValue: row.text(2) ?? "") ?? .doc,
+                    size: row.int(3),
+                    mtime: row.double(4),
+                    inode: UInt64(bitPattern: row.int(5)),
+                    device: UInt64(bitPattern: row.int(6)),
+                    retryCloud: retryCloud
+                ))
+            }
+        }
+    }
+
     /// Adds a file (pending) and returns its id.
     @discardableResult
     public func insert(_ file: Candidate) throws -> Int64 {
