@@ -33,6 +33,7 @@ final class SearchPanelController {
     /// The selectable row that folds and unfolds the weaker matches.
     static let weakerToggle = "\u{0}weaker"
 
+    var history = SearchHistory(defaults: AppSettings.defaults)
     var query = "" {
         didSet { if query != oldValue { queryChanged() } }
     }
@@ -142,6 +143,7 @@ final class SearchPanelController {
     }
 
     func hide() {
+        if history.isPrivate { query = "" }
         if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible {
             QLPreviewPanel.shared().orderOut(nil)
         }
@@ -212,7 +214,7 @@ final class SearchPanelController {
             let hits = await engine.search(text, vector: nil, prefixLast: true, code: code, coalesce: true)
             guard !Task.isCancelled, current == generation, finalGeneration != current else { return }
             show(hits, query: text, phase: .words)
-            log("search \"\(typed)\": words \(hits.count) hits in \(ms(since: started))")
+            log("search: words \(hits.count) hits in \(ms(since: started))")
         }
         // Meaning results show once typing pauses, but they're computed now (embedding, then search), so they're
         // ready by then: the pause is the whole wait.
@@ -230,13 +232,13 @@ final class SearchPanelController {
             finalGeneration = current
             show(hits, query: text, phase: vector == nil ? .wordsOnly : .meaning)
             let shown = Date(), keystroke = typedAt
-            log("search \"\(typed)\": \(vector == nil ? "words only" : "meaning") \(hits.count) hits "
+            log("search: \(vector == nil ? "words only" : "meaning") \(hits.count) hits "
                 + "(\(results.strongRows.count) strong) · embed \(ms(since: embedStarted, until: searchStarted)) · "
                 + "search \(ms(since: searchStarted, until: searched)) · shown \(ms(since: keystroke, until: shown)) after "
                 + "the last keystroke")
             DispatchQueue.main.async {
                 // The next turn of the main loop: the list and the preview pane have been laid out and drawn.
-                log("search \"\(typed)\": drawn by \(ms(since: keystroke)) after the last keystroke")
+                log("search: drawn by \(ms(since: keystroke)) after the last keystroke")
             }
             onFinalResults?()
         }
@@ -381,12 +383,14 @@ final class SearchPanelController {
     /// ↩: the file in its app, at the page or moment that matched when the app can be told where.
     func openSelected() {
         guard let row = selectedRow else { return }
+        history.commit(query)
         engine.open(row)
         hide()
     }
 
     func revealSelected() {
         guard let row = selectedRow else { return }
+        history.commit(query)
         NSWorkspace.shared.activateFileViewerSelecting([row.url])
         hide()
     }
@@ -401,6 +405,7 @@ final class SearchPanelController {
 
     /// The search window, with this query (and only one kind, if given): for a bigger look.
     func openInWindow(_ kind: ResultGroupKind? = nil) {
+        history.commit(query)
         let text = query
         hide()
         app.showSearchWindow(query: text, kind: kind)
@@ -416,6 +421,17 @@ final class SearchPanelController {
     func setUpCodeSearch() {
         hide()
         app.chooseCodeFolders()
+    }
+
+    func openPin(_ path: String) {
+        guard let url = history.availableFile(path), NSWorkspace.shared.open(url) else {
+            let alert = NSAlert()
+            alert.messageText = "Pinned file unavailable"
+            alert.informativeText = "Check that the file still exists and you have permission to open it."
+            alert.runModal()
+            return
+        }
+        hide()
     }
 
     /// An example from the code hint, as if typed.

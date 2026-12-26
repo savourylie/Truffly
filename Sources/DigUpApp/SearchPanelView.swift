@@ -38,6 +38,7 @@ struct SearchPanelView: View {
                             : "Describe it: “payment error screenshot”, “zebra in a video”…") {
                 controller.field = $0
             }
+            SearchHistoryMenu(controller: controller)
             if controller.phase == .words, controller.encoder == .starting {
                 ProgressView().controlSize(.small)
             }
