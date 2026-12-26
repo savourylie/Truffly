@@ -45,6 +45,7 @@ final class SearchService: @unchecked Sendable {   // its state is guarded by `l
     private var encoder: (any Embedder)?
     private var encoderState = "stopped"
     private var vectorCache: [String: [Float]] = [:]
+    private var vectorCacheOrder: [String] = []
     private var lastQuery = Date()
     private var warnedAboutSource = false
     private let lock = NSLock()
@@ -286,12 +287,20 @@ final class SearchService: @unchecked Sendable {   // its state is guarded by `l
     private func vector(for text: String, code: Bool) -> [Float]? {
         lastQuery = Date()
         let key = (code ? "code\u{0}" : "") + text
-        if let cached = vectorCache[key] { return cached }
+        if let cached = vectorCache[key] {
+            if let idx = vectorCacheOrder.firstIndex(of: key), idx != vectorCacheOrder.count - 1 {
+                vectorCacheOrder.remove(at: idx)
+                vectorCacheOrder.append(key)
+            }
+            return cached
+        }
         guard let encoder = runningEncoder() else { return nil }
         do {
             let values = try encoder.embedTexts([code ? Prompts.codeQuery(text) : Prompts.query(text)]).first ?? []
-            if vectorCache.count > 256 { vectorCache.removeAll() }
+            if let idx = vectorCacheOrder.firstIndex(of: key) { vectorCacheOrder.remove(at: idx) }
             vectorCache[key] = values
+            vectorCacheOrder.append(key)
+            if vectorCacheOrder.count > 256 { vectorCache[vectorCacheOrder.removeFirst()] = nil }
             return values
         } catch {
             FileHandle.standardError.write(Data("encoder: \(error)\n".utf8))
@@ -323,6 +332,7 @@ final class SearchService: @unchecked Sendable {   // its state is guarded by `l
         encoder?.close()
         encoder = nil
         vectorCache.removeAll()
+        vectorCacheOrder.removeAll()
         if encoderState != "unavailable" { encoderState = "stopped" }
     }
 
