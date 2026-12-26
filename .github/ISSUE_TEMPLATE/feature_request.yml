@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Thanks! Please open an issue before writing code for new features, schema changes, or cloud/privacy behavior
-        (see CONTRIBUTING.md). That lets us align on direction early.
+        (see [Contributing](https://github.com/savourylie/Truffly/blob/main/CONTRIBUTING.md)). Use fictional examples.
   - type: textarea
     id: what
     attributes:
@@ -26,4 +26,4 @@ body:
     attributes:
       label: Area
       multiple: true
-      options: [Search quality, Performance / memory, Cloud files, macOS UI, Indexing, Docs / tooling, Other]
+      options: [Search quality, Performance / memory, Cloud files, Privacy, Setup, macOS UI, Indexing, Docs / tooling, Other]

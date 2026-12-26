@@ -4,18 +4,18 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: Thanks for the report. A few details save a round of questions.
+      value: Use fictional filenames and queries. Remove personal details from screenshots and logs.
   - type: textarea
     id: what
     attributes:
-      label: What happens
+      label: Steps to reproduce, expected result and actual result
       description: What you did (or searched for), what Truffly did, and what you expected instead.
     validations:
       required: true
   - type: input
     id: version
     attributes:
-      label: Truffly version and macOS version
+      label: Truffly version or source commit and macOS version
       placeholder: "Truffly 0.1.0 (build 1), macOS 26.1"
     validations:
       required: true
@@ -29,11 +29,16 @@ body:
     attributes:
       label: Does this involve cloud-only files?
       options: ["No", "Yes — iCloud Drive", "Yes — Google Drive / OneDrive / other File Provider", "Not sure"]
+  - type: input
+    id: indexing
+    attributes:
+      label: Model download and indexing status
+      placeholder: "Model ready, indexing paused on battery"
   - type: textarea
     id: logs
     attributes:
       label: Logs
       description: |
         Logs are in `~/Library/Application Support/Truffly/index.noindex` (`app.log`, `indexer.log`, `worker.log`, `worker-query.log`).
-        They can contain file names and search queries, so review them before pasting.
+        Paste only relevant lines. Redact paths, filenames, queries and account details.
       render: text
