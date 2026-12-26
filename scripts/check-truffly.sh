@@ -13,6 +13,29 @@ if plutil -p "$plist" | grep -E 'SUFeedURL|SUPublicEDKey' || otool -L "$app/Cont
   echo 'Unexpected upstream updater' >&2
   exit 1
 fi
+cmp Resources/Acknowledgements.txt "$app/Contents/Resources/Acknowledgements.txt"
+for binary in "$app/Contents/MacOS/Truffly" "$helper"; do
+  details=$(codesign -dv --verbose=4 "$binary" 2>&1)
+  grep -q 'flags=.*runtime' <<<"$details"
+  if [[ "${RELEASE:-0}" == 1 ]]; then
+    grep -q '^Authority=Developer ID Application:' <<<"$details" || {
+      echo "Developer ID Application signature required for $binary" >&2
+      exit 1
+    }
+    grep -q '^Timestamp=' <<<"$details"
+    team=$(sed -n 's/^TeamIdentifier=//p' <<<"$details")
+    [[ -n "$team" && "$team" != 'not set' && "$team" == "${app_team:-$team}" ]]
+    app_team="$team"
+  fi
+done
+# Only the two native executables belong in the macOS distribution.
+unexpected=$(find "$app/Contents" \
+  \( -type l -o \( -type f \( -perm -100 -o -perm -010 -o -perm -001 -o -name '*.py' -o -name '*.gguf' -o -name '*.sqlite*' \) \) \) \
+  ! -path "$helper" ! -path "$app/Contents/MacOS/Truffly" -print)
+if [[ -n "$unexpected" ]]; then
+  echo "Unexpected bundle content: $unexpected" >&2
+  exit 1
+fi
 [[ $# -gt 0 ]] || exit 0
 export TRUFFLY_MODELS="$1"
 scratch="$(mktemp -d)"
