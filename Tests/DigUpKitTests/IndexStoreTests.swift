@@ -274,6 +274,32 @@ import WinSDK
         #expect(try store.pendingCount() == 0)
     }
 
+    @Test func structuredSearchFiltersBeforePostingAndResultLimits() throws {
+        let store = try IndexStore(directory: folder.appendingPathComponent("filters"))
+        for i in 1...3 {
+            let id = try store.insert(Candidate(path: "/fixtures/\(i).md", kind: .doc, size: Int64(i),
+                                                mtime: Double(i), inode: UInt64(i), device: 1))
+            for _ in 0..<(i == 1 ? 1001 : 1) {
+                try store.addSegment(file: id, kind: .chunk, modality: .text, text: i == 1 ? "budget" : "budget plan")
+            }
+            if i == 3 {
+                try store.addSegment(file: id, kind: .chunk, modality: .text, text: "Internal Draft")
+            }
+            try store.finish(id, state: "done")
+        }
+        let searcher = try Searcher(store: store, loadVectors: false)
+        let filters = #"kind:doc size:>=2 in:/fixtures -"internal draft""#
+        let result = try searcher.searchWithCounts("budget " + filters, queryVector: nil, limit: 1)
+        #expect(result.hits.map(\.path) == ["/fixtures/2.md"])
+        #expect(result.counts == [.doc: 1])
+        let browse = try searcher.searchWithCounts(filters, queryVector: [1])
+        #expect(browse.hits.map(\.path) == ["/fixtures/2.md"])
+        #expect(browse.counts == [.doc: 1])
+        #expect(!searcher.vectorsLoaded)
+        #expect(try searcher.search("kind:doc", queryVector: nil, limit: 1).first?.path == "/fixtures/3.md")
+        #expect(try searcher.search(filters, queryVector: nil, kinds: [.pdf]).isEmpty)
+    }
+
     @Test func searchWithCountsMatchesSeparateSearchesAndExactCoverage() throws {
         let indexDir = folder.appendingPathComponent("counts-index")
         let store = try IndexStore(directory: indexDir)
