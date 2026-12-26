@@ -1,13 +1,12 @@
 name: Feature request
-description: Something you'd like DigUp to do
+description: Something you'd like Truffly to do
 labels: [enhancement]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks. Please open the issue before writing code: it gets you a clear "yes", "not now" or "here's how it
-        should fit" first (see CONTRIBUTING.md). Not every feature fits where the project is going, and that's said
-        early rather than after the work.
+        Thanks! Please open an issue before writing code for new features, schema changes, or cloud/privacy behavior
+        (see CONTRIBUTING.md). That lets us align on direction early.
   - type: textarea
     id: what
     attributes:
@@ -23,8 +22,8 @@ body:
     validations:
       required: true
   - type: dropdown
-    id: system
+    id: area
     attributes:
-      label: System
+      label: Area
       multiple: true
-      options: [Mac, Windows, Linux, All]
+      options: [Search quality, Performance / memory, Cloud files, macOS UI, Indexing, Docs / tooling, Other]

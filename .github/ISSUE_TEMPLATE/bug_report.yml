@@ -9,35 +9,31 @@ body:
     id: what
     attributes:
       label: What happens
-      description: What you did (or searched for), what DigUp did, and what you expected instead.
-    validations:
-      required: true
-  - type: dropdown
-    id: system
-    attributes:
-      label: System
-      options: [Mac, Windows, Linux]
+      description: What you did (or searched for), what Truffly did, and what you expected instead.
     validations:
       required: true
   - type: input
     id: version
     attributes:
-      label: DigUp version and system version
-      placeholder: "DigUp 0.6.1, macOS 26.1 · or DigUp 0.7.0-beta.1, Windows 11 · or Ubuntu 24.04, GNOME, Wayland"
+      label: Truffly version and macOS version
+      placeholder: "Truffly 0.1.0 (build 1), macOS 26.1"
     validations:
       required: true
   - type: input
     id: machine
     attributes:
-      label: Computer
-      placeholder: "M2 MacBook Air, 16 GB · or i7-12700, RTX 3060, 32 GB"
+      label: Mac model and library size
+      placeholder: "M2 MacBook Air, 16 GB RAM · ~50k indexed files"
+  - type: dropdown
+    id: cloud
+    attributes:
+      label: Does this involve cloud-only files?
+      options: ["No", "Yes — iCloud Drive", "Yes — Google Drive / OneDrive / other File Provider", "Not sure"]
   - type: textarea
     id: logs
     attributes:
       label: Logs
       description: |
-        Mac: `~/Library/Application Support/DigUp/index.noindex` (`app.log`, `indexer.log`).
-        Windows: `%LOCALAPPDATA%\com.abdurrahim.DigUp\logs`, and `worker.log` in `%LOCALAPPDATA%\DigUp\index`.
-        Linux: `~/.local/share/com.abdurrahim.DigUp/logs`, and `worker.log` in `~/.local/share/digup/index`.
-        They can contain file names and your searches, so look through them before you paste.
+        Logs are in `~/Library/Application Support/Truffly/index.noindex` (`app.log`, `indexer.log`, `worker.log`, `worker-query.log`).
+        They can contain file names and search queries, so review them before pasting.
       render: text
