@@ -6,9 +6,13 @@ nonisolated final class AppLog: @unchecked Sendable {
     static let shared = AppLog()
     private let lock = NSLock()
     private var file: FileHandle?
+    // Development messages can include queries and paths. Gate both sinks, even before open().
+    private let enabled = ProcessInfo.processInfo.environment["TRUFFLY_DEBUG_LOG"] == "1"
 
     func open(in folder: URL) {
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
+        guard enabled else { return }
         let url = folder.appendingPathComponent("app.log")
         if !FileManager.default.fileExists(atPath: url.path) {
             FileManager.default.createFile(atPath: url.path, contents: nil)
@@ -19,6 +23,7 @@ nonisolated final class AppLog: @unchecked Sendable {
     }
 
     func write(_ message: String) {
+        guard enabled else { return }
         let data = Data("\(Self.timestamp()) \(message)\n".utf8)
         lock.withLock { file?.write(data) }
         FileHandle.standardError.write(data)

@@ -47,15 +47,19 @@ public final class LlamaEmbedder: Embedder {
     /// `textOnly`: just the text model (queries). `log`: where llama.cpp's warnings and errors go (stderr when nil).
     public init(models: LlamaModels, textOnly: Bool, log: URL? = nil) throws {
         let started = Date()
-        LlamaLog.shared.send(to: log)
-        _ = Self.backend
         guard textOnly || models.media != nil else {
             throw WorkerError.notFound("\(LlamaModels.mediaFile) (images and audio) isn't downloaded yet")
         }
+        guard ModelFiles.matches(ModelFiles.text, at: models.text),
+              textOnly || models.media.map({ ModelFiles.matches(ModelFiles.media, at: $0) }) == true else {
+            throw WorkerError.failed("Model verification failed. Remove the model files and download them again.")
+        }
+        LlamaLog.shared.send(to: log)
+        _ = Self.backend
         var modelParams = llama_model_default_params()
         modelParams.n_gpu_layers = Self.cpuOnly ? 0 : 999
         guard let model = llama_model_load_from_file(models.text.path, modelParams) else {
-            throw WorkerError.failed("can't load \(models.text.path)")
+            throw WorkerError.failed("can't load the text model")
         }
         // One input must fit one micro-batch: 2048 tokens (the reference's cut), which also holds a 1120-token image or
         // a 750-token 30 s clip. Queries are short, so the query encoder reserves less and cuts at 512.
@@ -91,7 +95,7 @@ public final class LlamaEmbedder: Embedder {
             if media == nil {
                 llama_free(context)
                 llama_model_free(model)
-                throw WorkerError.failed("can't load \(mediaFile.path)")
+                throw WorkerError.failed("can't load the media model")
             }
         }
         self.model = model
