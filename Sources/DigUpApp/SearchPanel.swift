@@ -101,6 +101,7 @@ final class SearchPanelController {
     func show() {
         let started = Date()
         shownAt = started
+        engine.setSearchActive(true)
         engine.prewarm()
         let window = self.window ?? makeWindow()
         placeWindow(window)
@@ -145,6 +146,7 @@ final class SearchPanelController {
             QLPreviewPanel.shared().orderOut(nil)
         }
         removeKeyMonitor()
+        engine.setSearchActive(false)
         PreviewPlayback.shared.stop()
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil

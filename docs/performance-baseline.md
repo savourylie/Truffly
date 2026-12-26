@@ -111,8 +111,7 @@ Raw JSON output from this run: `build.noindex/bench/baseline.json` (gitignored u
 
 1. **Phase 3.2.2 — Memory, SQLite & Reload:** ✅ Done (results below)
 2. **Phase 3.2.3 — Search Latency:** ✅ Done (results below)
-3. **Phase 3.2.4 — Smart Resource Management:**
-   - Layer macOS memory-pressure events, active-search deprioritization of background helper, and thermal/battery throttling on top of `PowerPolicy`.
+3. **Phase 3.2.4 — Smart Resource Management:** ✅ Done (details below)
 4. **Phase 3.2.5 — Performance Modes (`Light` / `Balanced` / `Performance`):**
    - Map vector-retention window, thumbnail cache cap, indexing concurrency, and background reload behavior to the three modes, then re-run `scripts/bench-large-index.sh` to verify against this baseline.
 
@@ -184,3 +183,21 @@ Raw JSON output: `build.noindex/bench/phase-3.2.3.json` (`--iters 15 --skip-micr
 - At **10k**, creating the per-query `:memory:` FTS5 table adds ~10 ms overhead on the 3-word synthetic query (`37.4 -> 47.8 ms`), while paying back 54–1,762 ms at 100k–1M.
 - Remaining latency on the worst-case synthetic 3-common-word query at 1M (~739 ms of 768 ms) is purely SQLite FTS5 BM25 ranking over > 55% of the entire 1.25M-row corpus; typical real-world terms with lower posting density will finish far below the 200 ms target.
 - **Verification:** `DigUpKitTests` **154 / 154** (including `searchWithCountsMatchesSeparateSearchesAndExactCoverage`), `LlamaRuntimeTests` **7 / 7**, `./build.sh`, and `scripts/check-truffly.sh` passed.
+
+## Phase 3.2.4 results (December 25, 2026)
+
+### Changes implemented
+
+- **`ResourcePolicy` (`DigUpKit/ResourcePolicy.swift`):** Added a pure, cross-platform, unit-testable policy mapping `ResourceSignals` (Low Power Mode, thermal level, AC/battery, `indexOnBattery`, memory pressure level, active search) to `ResourceDecision` (`backfillBlocker`, cooperative `throttleMs`, `stopHelper`). Zero monitoring of other applications.
+  - Active search (`SearchPanel` open or 2 s pulse after any `Engine` search): `250 ms` inter-batch backfill delay.
+  - Thermal `.fair`: `100 ms` delay; `.serious` / `.critical`: pauses backfill (`"Mac is warm"`).
+  - Battery with `indexOnBattery == true`: `150 ms` delay; with `indexOnBattery == false`: pauses backfill (`"on battery"`).
+  - Low Power Mode: pauses backfill (`"Low Power Mode"`).
+  - Memory pressure `.warning`: clears caches, releases loaded vectors, pauses backfill (`"high memory pressure"`, which also stops cloud thumbnail backfill via `AppController`), and sets `250 ms` delay.
+  - Memory pressure `.critical`: additionally stops the warm query encoder and exits the indexing helper process to immediately reclaim memory, resuming when `.normal` arrives.
+- **Cooperative helper pacing (`Indexer`, `IndexService`, `digup` CLI):** Added `batchDelayMs` (sliced in <= 50 ms sleeps checking `shouldStop()`), startup flag `--throttle-ms N`, and live stdin command `throttle <ms>`.
+- **Signal wiring (`PowerPolicy`, `Engine`, `AppController`, `SearchPanel`):** Forwarded full `ResourceSignals` from `PowerPolicy`, expanded `DispatchSourceMemoryPressure` to `[.normal, .warning, .critical]`, and connected `SearchPanel.show()/hide()` plus 2 s search pulses to `Engine`.
+
+### Verification
+
+- `DigUpKitTests` **156 / 156** (including new `ResourcePolicyTests`), `LlamaRuntimeTests` **7 / 7**, `./build.sh`, `scripts/check-truffly.sh`, and isolated `index-service --throttle-ms` protocol smoke test passed.

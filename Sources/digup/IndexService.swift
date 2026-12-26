@@ -57,6 +57,7 @@ final class IndexService: @unchecked Sendable {
     private var codeSyncRequested = true
     private var stopRequested = false
     private var backfillAllowed: Bool
+    private var throttleMs: Int
     /// A sync asked for while files are being indexed waits until then. A crawl of a big folder can take minutes, and
     /// a folder that keeps changing asks for the next one meanwhile: yielding at once, every pass went back to crawling
     /// before a single file was read. Indexing gets at least as long as the sync before it (2 s at the least).
@@ -64,13 +65,14 @@ final class IndexService: @unchecked Sendable {
     private let wake = DispatchSemaphore(value: 0)
 
     init(main: Part, code: Part?, folder: URL, model: SharedEmbedder, modelReady: @escaping () -> Bool,
-         backfill: Bool, newFilesLimit: Int, linger: Double) {
+         backfill: Bool, throttleMs: Int = 0, newFilesLimit: Int, linger: Double) {
         self.main = main
         self.code = code
         self.folder = folder
         self.model = model
         self.modelReady = modelReady
         self.backfillAllowed = backfill
+        self.throttleMs = min(ResourcePolicy.maxThrottleMs, max(0, throttleMs))
         self.newFilesLimit = newFilesLimit
         self.linger = linger
     }
@@ -259,6 +261,8 @@ final class IndexService: @unchecked Sendable {
                     stopRequested || (!isNew && !backfillAllowed)
                         || Date() >= yieldAt && (syncRequested || part.code && codeSyncRequested)
                 }
+            }, batchDelayMs: { [self] in
+                isNew ? 0 : lock.withLock { throttleMs }
             }, onEvent: { event in
                 doneThisRun = event.done
                 soFar.total = max(soFar.total, soFar.done + event.total)
@@ -287,6 +291,8 @@ final class IndexService: @unchecked Sendable {
                     stopRequested || !backfillAllowed
                         || Date() >= yieldAt && (syncRequested || codeSyncRequested && code != nil)
                 }
+            }, batchDelayMs: { [self] in
+                lock.withLock { throttleMs }
             }, onStep: { step in
                 emit(["event": "rest", "done": step.done, "total": step.total, "files": step.files, "path": step.path,
                       "kind": step.kind.rawValue, "state": step.state, "seconds": step.seconds, "note": step.note ?? ""])
@@ -322,7 +328,14 @@ final class IndexService: @unchecked Sendable {
     private func readCommands() {
         while let line = readLine() {
             lock.withLock {
-                switch line.trimmingCharacters(in: .whitespaces) {
+                let command = line.trimmingCharacters(in: .whitespaces)
+                if command.hasPrefix("throttle ") {
+                    if let value = Int(command.dropFirst("throttle ".count)) {
+                        throttleMs = min(ResourcePolicy.maxThrottleMs, max(0, value))
+                    }
+                    return
+                }
+                switch command {
                 case "sync": syncRequested = true
                 case "sync code": codeSyncRequested = true
                 case "stop": stopRequested = true

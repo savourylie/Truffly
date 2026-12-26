@@ -1,23 +1,21 @@
+import DigUpKit
 import Foundation
 import IOKit.ps
 
-/// When the big first pass (backfill) may run: with the Mac cool (thermal state nominal or fair), not in Low Power
-/// Mode, and on AC power if indexing on battery is off (it's on by default). A few new files always index right away;
-/// they take seconds.
-///
-/// Event-driven: power-source, thermal and Low Power Mode changes call `onChange`; nothing polls.
+/// Monitors macOS native power, thermal, and Low Power Mode signals and forwards them to the engine's `ResourcePolicy`.
+/// Event-driven: power-source, thermal, and Low Power Mode changes call `onChange`; nothing polls.
 final class PowerPolicy {
     private var indexOnBattery: Bool
-    private let onChange: (String?) -> Void
+    private let onChange: (ResourceSignals) -> Void
     nonisolated(unsafe) private var powerSource: CFRunLoopSource?   // main thread, and deinit
     nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
-    private(set) var blocker: String?
+    private(set) var signals: ResourceSignals
+    var blocker: String? { ResourcePolicy.evaluate(signals).backfillBlocker }
 
-    /// `onChange` gets why the backfill has to wait, or nil when it may run.
-    init(indexOnBattery: Bool, onChange: @escaping (String?) -> Void) {
+    init(indexOnBattery: Bool, onChange: @escaping (ResourceSignals) -> Void) {
         self.indexOnBattery = indexOnBattery
         self.onChange = onChange
-        blocker = Self.backfillBlocker(indexOnBattery: indexOnBattery)
+        signals = Self.currentSignals(indexOnBattery: indexOnBattery)
 
         let me = Unmanaged.passUnretained(self).toOpaque()
         if let source = IOPSNotificationCreateRunLoopSource(powerSourceChanged, me)?.takeRetainedValue() {
@@ -44,22 +42,33 @@ final class PowerPolicy {
     }
 
     fileprivate func reevaluate() {
-        let now = Self.backfillBlocker(indexOnBattery: indexOnBattery)
-        guard now != blocker else { return }
-        blocker = now
-        log("power: backfill \(now.map { "waits (\($0))" } ?? "may run")")
+        let now = Self.currentSignals(indexOnBattery: indexOnBattery)
+        guard now != signals else { return }
+        signals = now
+        let decision = ResourcePolicy.evaluate(now)
+        log("power: backfill \(decision.backfillBlocker.map { "waits (\($0))" } ?? "may run")"
+            + (decision.throttleMs > 0 ? " · throttle \(decision.throttleMs) ms" : ""))
         onChange(now)
     }
 
-    nonisolated static func backfillBlocker(indexOnBattery: Bool) -> String? {
+    nonisolated static func currentSignals(indexOnBattery: Bool) -> ResourceSignals {
         let info = ProcessInfo.processInfo
-        if info.isLowPowerModeEnabled { return "Low Power Mode" }
+        let thermal: ThermalLevel
         switch info.thermalState {
-        case .serious, .critical: return "Mac is warm"
-        default: break
+        case .nominal: thermal = .nominal
+        case .fair: thermal = .fair
+        case .serious: thermal = .serious
+        case .critical: thermal = .critical
+        @unknown default: thermal = .nominal
         }
-        if !indexOnBattery, !onACPower() { return "on battery" }
-        return nil
+        return ResourceSignals(isLowPowerMode: info.isLowPowerModeEnabled,
+                               thermal: thermal,
+                               onACPower: onACPower(),
+                               indexOnBattery: indexOnBattery)
+    }
+
+    nonisolated static func backfillBlocker(indexOnBattery: Bool) -> String? {
+        ResourcePolicy.evaluate(currentSignals(indexOnBattery: indexOnBattery)).backfillBlocker
     }
 
     nonisolated static func onACPower() -> Bool {
