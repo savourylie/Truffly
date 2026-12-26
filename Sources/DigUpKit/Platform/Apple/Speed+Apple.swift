@@ -6,7 +6,6 @@ import CoreText
 import Foundation
 import Metal
 import MetalPerformanceShaders
-import os
 
 extension MeasuredCosts.Speed {
     /// The same work on the M4 Pro (14-core CPU, 20-core GPU) the fixed costs were measured on (2026-10-12): 20
@@ -18,17 +17,7 @@ extension MeasuredCosts.Speed {
     /// included) and Vision's text recognition (a screenshot's OCR runs beside the model and usually sets its pace).
     /// Nil when there's no Metal device.
     public static func measure() -> MeasuredCosts.Speed? {
-        // This runs in the short-lived estimate helper. Vision can stall during
-        // cold startup. Let the helper finish with baseline costs in that case.
-        let result = OSAllocatedUnfairLock(initialState: Optional<MeasuredCosts.Speed>.none)
-        let finished = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
-            let speed = measuredSeconds().map(compared)
-            result.withLock { $0 = speed }
-            finished.signal()
-        }
-        guard finished.wait(timeout: .now() + 5) == .success else { return nil }
-        return result.withLock { $0 }
+        measuredSeconds().map(compared)
     }
 
     /// Raw seconds as a speed next to `baseline`.
