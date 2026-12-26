@@ -127,8 +127,8 @@ extension CloudFilesTests {
         try db.query("SELECT count(*) FROM previews") { row in #expect(row.int(0) == 0) }
     }
 
-    @Test func videoPreviewUsesOneFrame() throws {
-        let data = try #require(try CloudThumbnails.jpeg(VideoTests.shots, kind: .video, folder: folder))
+    @Test func videoPreviewUsesOneFrame() async throws {
+        let data = try #require(try await CloudThumbnails.videoPreview(VideoTests.shots, folder: folder))
         let output = folder.appendingPathComponent("result.jpg")
         try data.write(to: output)
         let frame = try ImageTests.decode(output.path)

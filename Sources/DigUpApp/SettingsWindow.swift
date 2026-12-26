@@ -394,7 +394,7 @@ private struct FolderSettings: View {
                 }
                 if state.model.settings.fetchCloud {
                     Toggle("Keep cloud thumbnails on this Mac", isOn: Binding(
-                        get: { state.keepPreviews }, set: state.setPreviews))
+                        get: { state.keepPreviews }, set: { state.setPreviews($0) }))
                         .disabled(state.previewTask != nil)
                     Text("Saves one small image per cloud photo, video or PDF during indexing. Turning this off keeps existing thumbnails until you clear them.")
                         .font(.caption).foregroundStyle(.secondary)

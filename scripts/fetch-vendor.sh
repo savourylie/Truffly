@@ -31,7 +31,8 @@ mkdir -p Vendor
 # Verify bytes before extracting an archive or installing a header. curl errors also fail closed.
 download() {
   local name="$1" url="$2"
-  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' -o "$T/$name" "$url"
+  curl --fail --silent --show-error --location --retry 4 --retry-all-errors --retry-delay 3 \
+    --proto '=https' --proto-redir '=https' -o "$T/$name" "$url"
   "$PYTHON" - "$name" "$T/$name" <<'PY'
 import hashlib, json, sys
 name, path = sys.argv[1:]

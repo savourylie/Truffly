@@ -48,13 +48,19 @@ import Testing
         var options = IndexOptions()
         options.fetchCloud = true
         let on = Crawler.crawl([root], options: options, progress: nil, info: info)
-        #expect(on.candidates.count == 2)
-        #expect(on.candidates.filter(\.dataless).count == 2)
         #expect(on.cloudOnly[root.path] == 2)   // the apps say how many either way
-        #expect(on.leftOut[root.path]?["in the cloud, not downloaded"] == nil)
+        if FileSystem.canFetchCloud {
+            #expect(on.candidates.count == 2)
+            #expect(on.candidates.filter(\.dataless).count == 2)
+            #expect(on.leftOut[root.path]?["in the cloud, not downloaded"] == nil)
+        } else {
+            #expect(on.candidates.isEmpty)
+            #expect(on.leftOut[root.path]?["in the cloud, not downloaded"] == 2)
+        }
     }
 
-    @Test func placeholdersOverTheSizeCapStayOut() throws {
+    @Test(.enabled(if: FileSystem.canFetchCloud))
+    func placeholdersOverTheSizeCapStayOut() throws {
         _ = try file("big.jpg")
         var options = IndexOptions()
         options.fetchCloud = true

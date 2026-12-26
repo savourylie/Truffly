@@ -79,6 +79,14 @@ public final class CloudThumbnails {
         return true
     }
 
+    static func videoPreview(_ source: URL, folder: URL) async throws -> Data? {
+        let frames = try await VideoExtractor.keyframes(of: source, every: 1, maxPixel: 256, maxFrames: 1, to: folder)
+        guard let frame = frames.frames.first else { return nil }
+        let output = URL(fileURLWithPath: frame.path)
+        defer { try? FileManager.default.removeItem(at: output) }
+        return try Data(contentsOf: output)
+    }
+
     static func jpeg(_ source: URL, kind: FileKind, folder: URL) throws -> Data? {
         let output: URL
         switch kind {
@@ -86,11 +94,7 @@ public final class CloudThumbnails {
             output = folder.appendingPathComponent("cover.jpg")
             try PDFExtractor.renderPage(1, of: source, pixels: 256, to: output)
         case .video:
-            let frames = try runBlocking {
-                try await VideoExtractor.keyframes(of: source, every: 1, maxPixel: 256, maxFrames: 1, to: folder)
-            }
-            guard let frame = frames.frames.first else { return nil }
-            output = URL(fileURLWithPath: frame.path)
+            return try runBlocking { try await Self.videoPreview(source, folder: folder) }
         default:
             let image = try ImageExtractor.prepare(source, maxPixel: 256, minSide: 0, to: folder, png: false)
             output = URL(fileURLWithPath: image.path)
