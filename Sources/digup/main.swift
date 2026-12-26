@@ -214,17 +214,10 @@ func embedderSource() -> String? {
 func estimate(_ args: Arguments) throws {
     guard !args.positional.isEmpty else { throw CLIError("which folders? e.g. digup estimate ~/Documents") }
     let options = args.options
-    // What indexing costs on this machine: as measured by indexing here, kind by kind, once there's enough of it;
-    // until then the M4 Pro's fixed costs, scaled by a second's speed check (done once and kept beside the index).
-    var measured = MeasuredCosts.load(from: args.indexFolder)
-    if measured.speed == nil, let speed = MeasuredCosts.Speed.measure() {
-        measured.speed = speed
-        MeasuredCosts.setSpeed(speed, in: args.indexFolder)
-    }
+    // Folder selection never waits for Metal or Vision. Use baseline costs on a fresh index.
+    let measured = MeasuredCosts.load(from: args.indexFolder)
     let costs = measured.costs
-    // The times are this machine's (a speed check or indexing measured it); off the Mac, before `digup speed --model`
-    // has run, they're the M4 Pro's, far too short for most PCs.
-    let calibrated = measured.speed != nil || !measured.tallies.isEmpty
+    let calibrated = measured.speed != nil || measured.pace != nil
     var total = 0.0
     for folder in args.positional.map(Arguments.folderURL) {
         // One folder that isn't there or can't be read (a denied privacy prompt) mustn't sink the others.
@@ -420,6 +413,13 @@ func status(_ args: Arguments) throws {
 
 /// The app's indexing helper: sync + index on request, JSON events out (IndexService.swift).
 func indexService(_ args: Arguments) throws -> Int32 {
+    #if os(macOS)
+    // Keep calibration and the indexer's cost updates in the same process so they share the write lock.
+    let folder = args.indexFolder
+    DispatchQueue.global(qos: .background).async {
+        MeasuredCosts.calibrateIfNeeded(in: folder, measure: MeasuredCosts.Speed.measure)
+    }
+    #endif
     // One model for both indexes, started when the first file needs it (`SharedEmbedder`).
     let model = SharedEmbedder {
         try makeEmbedder(textOnly: false, log: args.indexFolder.appendingPathComponent("worker.log"), qos: .utility)

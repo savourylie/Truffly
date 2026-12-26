@@ -24,8 +24,9 @@ open build.noindex/Truffly.app
 ## Try your first search
 
 1. Click **Get Started** to begin downloading the model from Hugging Face (about 865 MB). Truffly checks common folders to estimate indexing time.
-2. Choose a small local folder containing a few familiar files. Leave cloud indexing off for this test. Wait for the model and indexing to finish.
-3. Press **⌥ ⇧ ⌘ Space** or choose **Search…** from the Truffly menu. For a folder of travel photos, try describing a scene you know is there, such as “a red suitcase at the station.”
+2. Choose a small local folder containing a few familiar files. Leave cloud indexing off for this test. Choose **Start Indexing** and continue through setup.
+3. Choose **Open Search** and type part of a filename. You can search by name while the model downloads.
+4. Once the model is ready and files have been indexed, press **⌥ ⇧ ⌘ Space** or choose **Search…** from the Truffly menu. For a folder of travel photos, try describing a scene you know is there, such as “a red suitcase at the station.”
 
 Indexing and search run on your Mac. Your cloud provider may download files that are only available online.
 

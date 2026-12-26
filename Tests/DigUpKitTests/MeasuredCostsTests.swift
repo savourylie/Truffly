@@ -86,3 +86,42 @@ import Testing
         #expect(MeasuredCosts.load(from: folder).tallies.isEmpty)   // measured on the other device
     }
 }
+
+extension MeasuredCostsTests {
+    @Test func backgroundCalibrationPreservesWorkAndSkipsCachedSamples() {
+        let speed = MeasuredCosts.Speed(embedding: 2, ocr: 3)
+        MeasuredCosts.calibrateIfNeeded(in: folder) {
+            var work = MeasuredCosts()
+            work.add("image", units: 22, seconds: 11)
+            MeasuredCosts.merge(work, into: folder)
+            return speed
+        }
+        MeasuredCosts.calibrateIfNeeded(in: folder) {
+            Issue.record("Repeated a saved benchmark")
+            return nil
+        }
+        let saved = MeasuredCosts.load(from: folder)
+        #expect(saved.speed == speed)
+        #expect(saved.costs.image == 0.5)
+    }
+
+    @Test func enoughRealWorkSkipsSyntheticCalibration() {
+        var work = MeasuredCosts()
+        work.add("docChunk", units: 30, seconds: 3)
+        work.save(to: folder)
+        MeasuredCosts.calibrateIfNeeded(in: folder) {
+            Issue.record("Benchmark started despite a measured pace")
+            return nil
+        }
+        #expect(MeasuredCosts.load(from: folder).costs.docChunk == 0.1)
+    }
+
+    @Test func liveEstimateAdaptsAndResets() {
+        var pace = IndexingPace()
+        #expect(pace.update(done: 1, total: 20, now: 100) == nil)
+        #expect(pace.update(done: 4, total: 20, now: 106) == 32)
+        #expect((pace.update(done: 8, total: 20, now: 110) ?? 99) < 24)
+        #expect(pace.update(done: 2, total: 20, now: 111) == nil)
+        #expect(pace.update(done: 20, total: 20, now: 112) == nil)
+    }
+}

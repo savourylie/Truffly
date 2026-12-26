@@ -141,6 +141,18 @@ public struct MeasuredCosts: Codable, Sendable, Equatable {
 
     private static let lock = NSLock()
 
+    /// Run on the indexing helper's background queue. Never hold the lock during the benchmark.
+    public static func calibrateIfNeeded(in folder: URL, measure: () -> Speed?) {
+        let current = load(from: folder)
+        guard current.speed == nil, current.pace == nil, let speed = measure() else { return }
+        lock.withLock {
+            var saved = load(from: folder)
+            guard saved.speed == nil else { return }
+            saved.speed = speed
+            saved.save(to: folder)
+        }
+    }
+
     /// Saves this machine's speed (`Speed.measure`) beside what's measured in `folder`, and forgets what indexing
     /// measured if asked (the model moved from the GPU to the processor, or back).
     public static func setSpeed(_ speed: Speed, in folder: URL, forgetTallies: Bool = false) {
@@ -159,5 +171,35 @@ public struct MeasuredCosts: Codable, Sendable, Equatable {
             for (name, tally) in new.tallies { saved.add(name, units: tally.units, seconds: tally.seconds) }
             saved.save(to: folder)
         }
+    }
+}
+
+/// Live estimate for the current indexing pass. Ignore startup and smooth uneven batches.
+public struct IndexingPace {
+    private var last: (done: Int, time: Double)?
+    private var secondsPerFile: Double?
+    private var firstDone = 0
+
+    public init() {}
+
+    public mutating func update(done: Int, total: Int, now: Double) -> Double? {
+        guard done > 0, done < total else {
+            self = Self()
+            return nil
+        }
+        guard let previous = last, done >= previous.done else {
+            firstDone = done
+            last = (done, now)
+            secondsPerFile = nil
+            return nil
+        }
+        let elapsed = now - previous.time
+        if done > previous.done, elapsed >= 1 {
+            let sample = elapsed / Double(done - previous.done)
+            secondsPerFile = secondsPerFile.map { 0.7 * $0 + 0.3 * sample } ?? sample
+            last = (done, now)
+        }
+        guard done - firstDone >= 3 else { return nil }
+        return secondsPerFile.map { $0 * Double(total - done) }
     }
 }

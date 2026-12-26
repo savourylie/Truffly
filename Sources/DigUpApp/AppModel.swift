@@ -1,10 +1,22 @@
 import AppKit
+import DigUpKit
 import Observation
 
 /// State the menubar, the panel and the windows share. Engine updates arrive on the main thread.
 @Observable
 final class AppModel {
-    var status = EngineStatus()
+    @ObservationIgnored private var pace = IndexingPace()
+    private var secondsRemaining: Double?
+    var status = EngineStatus() {
+        didSet {
+            if case .indexing(let done, let total) = status.activity {
+                secondsRemaining = pace.update(done: done, total: total, now: ProcessInfo.processInfo.systemUptime)
+            } else {
+                pace = IndexingPace()
+                secondsRemaining = nil
+            }
+        }
+    }
     var settings: AppSettings
     var hotkey: KeyCombo?
     let download: ModelDownload
@@ -28,7 +40,9 @@ final class AppModel {
         case .syncing: return "Checking folders…"
         case .indexing(let done, let total):
             let percent = total > 0 ? Int((Double(done) / Double(total) * 100).rounded(.down)) : 0
-            return "Indexing \(percent)% · \(done.formatted()) of \(total.formatted())"
+            let progress = "Indexing \(percent)% · \(done.formatted()) of \(total.formatted())"
+            guard let secondsRemaining, secondsRemaining >= 5 else { return progress }
+            return progress + " · ~\(roughDuration(secondsRemaining)) left"
         case .finishing(let done, let total, let files):
             let percent = total > 0 ? Int((Double(done) / Double(total) * 100).rounded(.down)) : 0
             let which = files > 0 ? "\(files.formatted()) long \(files == 1 ? "file" : "files")" : "long files"

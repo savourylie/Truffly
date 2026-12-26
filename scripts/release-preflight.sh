@@ -15,4 +15,8 @@ fi
 grep -q 'Developer ID Application signature required' build.noindex/release/rejection.log
 if [[ $# == 1 ]]; then scripts/check-truffly.sh "$1"; fi
 swift test --no-parallel
+ui_check=$(mktemp -d)
+trap 'rm -rf "$ui_check"' EXIT
+swiftc -swift-version 6 Sources/DigUpApp/FirstSearch.swift Tests/OnboardingUI/main.swift -o "$ui_check/check"
+"$ui_check/check"
 echo "Local preflight passed for $DISPLAY_VERSION"
