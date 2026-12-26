@@ -1124,7 +1124,8 @@ nonisolated final class Engine: @unchecked Sendable {
                 let (chosen, excluded, types): ([URL], [URL], Set<String>) = lock.withLock {
                     (self.roots, self.excluded, Set(self.excludedTypes))
                 }
-                let folders = chosen.map(\.path), skipped = excluded.map(\.path)
+                let folders = FolderSelection.indexPaths(chosen.map(\.path))
+                let skipped = FolderSelection.indexPaths(excluded.map(\.path))
                 continuation.resume(returning: (hits ?? []).filter { hit in
                     FolderSelection.isSearched(hit.path, folders: folders, skipped: skipped)
                         && !types.contains((hit.path as NSString).pathExtension.lowercased())
@@ -1168,7 +1169,8 @@ nonisolated final class Engine: @unchecked Sendable {
                 let (chosen, excluded, types): ([URL], [URL], Set<String>) = lock.withLock {
                     (self.roots, self.excluded, Set(self.excludedTypes))
                 }
-                let folders = chosen.map(\.path), skipped = excluded.map(\.path)
+                let folders = FolderSelection.indexPaths(chosen.map(\.path))
+                let skipped = FolderSelection.indexPaths(excluded.map(\.path))
                 let filtered = result.hits.filter { hit in
                     FolderSelection.isSearched(hit.path, folders: folders, skipped: skipped)
                         && !types.contains((hit.path as NSString).pathExtension.lowercased())
@@ -1184,7 +1186,9 @@ nonisolated final class Engine: @unchecked Sendable {
         await withCheckedContinuation { continuation in
             searchQueue.async { [self] in
                 if isStale() { return continuation.resume(returning: []) }
-                let (roots, skipped) = lock.withLock { (codeRoots.map(\.path), codeExcluded.map(\.path)) }
+                let (chosen, excluded) = lock.withLock { (codeRoots, codeExcluded) }
+                let roots = FolderSelection.indexPaths(chosen.map(\.path))
+                let skipped = FolderSelection.indexPaths(excluded.map(\.path))
                 guard !roots.isEmpty, let codeSearcher else { return continuation.resume(returning: []) }
                 var values = vector?.values
                 if let vector, let indexed = codeSearcher.vectorSource, indexed != vector.source { values = nil }

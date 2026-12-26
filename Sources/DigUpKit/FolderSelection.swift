@@ -31,6 +31,18 @@ public struct FolderSelection: Equatable, Sendable {
         Self.isSearched(path, folders: kept + chosen, skipped: skipped)
     }
 
+    #if os(macOS)
+    // The crawler stores canonical paths. Expand system aliases once, without probing
+    // every result or touching user-supplied folders on network volumes.
+    package static func indexPaths(_ prefixes: [String]) -> [String] {
+        prefixes + prefixes.compactMap { path in
+            guard ["/tmp", "/var", "/etc"].contains(where: { path == $0 || path.hasPrefix($0 + "/") })
+            else { return nil }
+            return "/private" + path
+        }
+    }
+    #endif
+
     public static func isSearched(_ path: String, folders: [String], skipped: [String]) -> Bool {
         folders.contains { folder in
             (path == folder || reaches(path, from: folder))

@@ -1,6 +1,11 @@
 import Foundation
 
 package enum PreviewMatches {
+    /// Only highlight the searchable text, never filter labels, paths or exclusions.
+    package static func terms(for query: String) -> [String] {
+        Searcher.terms(SearchFilter.parse(query).query)
+    }
+
     /// Offsets in the original string, including composed characters, in reading order.
     package static func ranges(in text: String, words: [String]) -> [NSRange] {
         var hits = Set<NSRange>()

@@ -302,7 +302,7 @@ final class SearchModel {
                 showWeaker = false
                 if !rows.contains(where: { $0.id == selection }) { selection = rows.first?.id }
                 hasResults = true
-                log("window: code \"\(text)\": \(results.ranked.count) results + \(results.weaker.count) weaker")
+                log("window: code \(results.ranked.count) results + \(results.weaker.count) weaker")
             }
             return
         }
@@ -320,7 +320,7 @@ final class SearchModel {
             showWeaker = false
             if !rows.contains(where: { $0.id == selection }) { selection = rows.first?.id }
             hasResults = true
-            log("window: \"\(text)\"\(filter.map { " in \($0.title)" } ?? ""): \(results.ranked.count) results "
+            log("window: \(results.ranked.count) results "
                 + "+ \(results.weaker.count) weaker")
         }
     }
