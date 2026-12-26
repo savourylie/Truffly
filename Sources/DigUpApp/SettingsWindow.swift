@@ -336,9 +336,52 @@ private struct GeneralSettings: View {
                     }
                 }
             }
+            Section {
+                VStack(alignment: .leading, spacing: 6) {
+                    Picker("Performance mode", selection: Binding(
+                        get: { state.model.settings.performanceMode },
+                        set: { state.app.setPerformanceMode($0) }
+                    )) {
+                        Text("Light").tag(PerformanceMode.light)
+                        Text("Balanced").tag(PerformanceMode.balanced)
+                        Text("Performance").tag(PerformanceMode.performance)
+                    }
+                    .pickerStyle(.segmented)
+                    Text(Self.modeDescription(state.model.settings.performanceMode))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(Self.modeLimits(state.model.settings.performanceMode))
+                        .font(.system(size: 10.5).monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+            } header: {
+                Text("Performance")
+            }
         }
         .formStyle(.grouped)
         .scrollDisabled(true)
+    }
+
+    private static func modeDescription(_ mode: PerformanceMode) -> String {
+        switch mode {
+        case .light:
+            "Releases memory and the query encoder sooner, keeps smaller image caches, and yields background "
+                + "indexing more aggressively. Best for 8 GB MacBooks and battery use."
+        case .balanced:
+            "Balances fast repeated searches with low idle memory. Recommended for everyday use."
+        case .performance:
+            "Keeps search vectors and previews ready longer, allows larger caches, and refreshes results sooner "
+                + "during indexing. Best for large libraries and desktop Macs."
+        }
+    }
+
+    private static func modeLimits(_ mode: PerformanceMode) -> String {
+        let p = mode.profile
+        let vec = p.vectorIdleSeconds >= 60 ? "\(Int(p.vectorIdleSeconds / 60)) min" : "\(Int(p.vectorIdleSeconds)) s"
+        let enc = "\(Int(p.encoderIdleSeconds / 60)) min"
+        return "Vectors idle \(vec) · Encoder idle \(enc) · Thumbnails \(p.thumbnailCacheBytes >> 20) MB · "
+            + "Previews \(p.previewCacheBytes >> 20) MB · Search yield \(p.searchThrottleMs) ms"
     }
 }
 

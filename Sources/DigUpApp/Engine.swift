@@ -92,8 +92,8 @@ nonisolated final class Engine: @unchecked Sendable {
 
     let indexDirectory: URL
     let modelsDirectory: URL
-    let encoderIdleSeconds: Double
-    let vectorIdleSeconds: Double
+    private let hasCustomEncoderIdle: Bool
+    private let hasCustomVectorIdle: Bool
     private let indexQueue = DispatchQueue(label: "Truffly.index", qos: .utility)
     private let searchQueue = DispatchQueue(label: "Truffly.search", qos: .userInitiated)
     private let preloadQueue = DispatchQueue(label: "Truffly.preload", qos: .utility)
@@ -144,6 +144,10 @@ nonisolated final class Engine: @unchecked Sendable {
     // Any thread, under `lock`
     private var paused = false
     private var heldUntil: Date?
+    private var performanceMode: PerformanceMode
+    private var encoderIdleSeconds: Double
+    private var vectorIdleSeconds: Double
+    private var minLargeReloadInterval: Double
     private var resourceSignals: ResourceSignals
     private var activeDecision: ResourceDecision
     private var searchPanelOpen = false
@@ -196,8 +200,13 @@ nonisolated final class Engine: @unchecked Sendable {
          onStatus: @escaping @MainActor @Sendable (EngineStatus) -> Void) {
         indexDirectory = settings.indexDirectory
         modelsDirectory = settings.modelsDirectory
+        let defaults = AppSettings.defaults
+        hasCustomEncoderIdle = defaults.object(forKey: "encoderIdleSeconds") != nil
+        hasCustomVectorIdle = defaults.object(forKey: "vectorIdleSeconds") != nil
+        performanceMode = settings.performanceMode
         encoderIdleSeconds = settings.encoderIdleSeconds
         vectorIdleSeconds = settings.vectorIdleSeconds
+        minLargeReloadInterval = settings.performanceMode.profile.minReloadIntervalSeconds
         roots = settings.roots
         excluded = settings.excludedFolders
         excludedTypes = settings.excludedTypes
@@ -207,7 +216,7 @@ nonisolated final class Engine: @unchecked Sendable {
         codeQuietSeconds = settings.codeQuietSeconds
         pruneWanted = !settings.roots.isEmpty
         self.resourceSignals = resourceSignals
-        activeDecision = ResourcePolicy.evaluate(resourceSignals)
+        activeDecision = ResourcePolicy.evaluate(resourceSignals, mode: settings.performanceMode)
         self.heldUntil = heldUntil
         self.onStatus = onStatus
         status.waitingFor = activeDecision.backfillBlocker
@@ -275,14 +284,15 @@ nonisolated final class Engine: @unchecked Sendable {
     // searchQueue only
     private func scheduleVectorRelease() {
         vectorIdleExit?.cancel()
+        let timeout = lock.withLock { vectorIdleSeconds }
         let exit = DispatchWorkItem { [weak self] in
             guard let self else { return }
             if self.releaseVectorsIfLoaded() {
-                log("vectors: idle for \(Int(self.vectorIdleSeconds)) s, released")
+                log("vectors: idle for \(Int(timeout)) s, released")
             }
         }
         vectorIdleExit = exit
-        searchQueue.asyncAfter(deadline: .now() + vectorIdleSeconds, execute: exit)
+        searchQueue.asyncAfter(deadline: .now() + timeout, execute: exit)
     }
 
     // MARK: Status
@@ -898,7 +908,8 @@ nonisolated final class Engine: @unchecked Sendable {
             let started = Date()
             let reloaded = (try? searcher.reloadIfChanged()) ?? false
             let elapsed = Date().timeIntervalSince(started)
-            let wait = max(searcher.vectorCount >= 100_000 ? 10.0 : 2.0, elapsed * 10.0)
+            let minLarge = lock.withLock { minLargeReloadInterval }
+            let wait = max(searcher.vectorCount >= 100_000 ? minLarge : 2.0, elapsed * 10.0)
             lock.withLock { nextSearcherRefresh = Date() + wait }
             if reloaded {
                 log("engine: searcher reloaded, \(searcher.vectorCount) vectors in \(ms(since: started))")
@@ -919,7 +930,8 @@ nonisolated final class Engine: @unchecked Sendable {
             let started = Date()
             _ = try? codeSearcher.reloadIfChanged()
             let elapsed = Date().timeIntervalSince(started)
-            let wait = max(codeSearcher.vectorCount >= 100_000 ? 10.0 : 2.0, elapsed * 10.0)
+            let minLarge = lock.withLock { minLargeReloadInterval }
+            let wait = max(codeSearcher.vectorCount >= 100_000 ? minLarge : 2.0, elapsed * 10.0)
             lock.withLock { nextCodeRefresh = Date() + wait }
         }
     }
@@ -988,16 +1000,48 @@ nonisolated final class Engine: @unchecked Sendable {
         }
     }
 
+    /// Applies a new `PerformanceMode` live (timers, reload cadence, helper pacing). Cache limits are applied by
+    /// `AppController` on the main actor.
+    func setPerformanceMode(_ mode: PerformanceMode) {
+        let profile = mode.profile
+        let change: (previous: ResourceDecision, current: ResourceDecision)? = lock.withLock {
+            let previous = activeDecision
+            performanceMode = mode
+            if !hasCustomEncoderIdle { encoderIdleSeconds = profile.encoderIdleSeconds }
+            if !hasCustomVectorIdle { vectorIdleSeconds = min(encoderIdleSeconds, profile.vectorIdleSeconds) }
+            minLargeReloadInterval = profile.minReloadIntervalSeconds
+            let current = ResourcePolicy.evaluate(resourceSignals, mode: mode)
+            activeDecision = current
+            return current == previous ? nil : (previous, current)
+        }
+        log("performance mode: \(mode.rawValue) (vectors \(Int(lock.withLock { vectorIdleSeconds })) s · "
+            + "encoder \(Int(lock.withLock { encoderIdleSeconds })) s · reload >= \(Int(profile.minReloadIntervalSeconds)) s)")
+        searchQueue.async { [self] in
+            if searcher?.vectorsLoaded == true || codeSearcher?.vectorsLoaded == true {
+                scheduleVectorRelease()
+            }
+        }
+        encoderQueue.async { [self] in
+            if encoder != nil { scheduleIdleExit() }
+        }
+        guard let (previous, current) = change else { return }
+        applyDecisionChange(previous: previous, current: current)
+    }
+
     private func updateResourceSignals(_ mutate: (inout ResourceSignals) -> Void) {
         let change: (previous: ResourceDecision, current: ResourceDecision)? = lock.withLock {
             let previous = activeDecision
             mutate(&resourceSignals)
-            let current = ResourcePolicy.evaluate(resourceSignals)
+            let current = ResourcePolicy.evaluate(resourceSignals, mode: performanceMode)
             guard current != previous else { return nil }
             activeDecision = current
             return (previous, current)
         }
         guard let (previous, current) = change else { return }
+        applyDecisionChange(previous: previous, current: current)
+    }
+
+    private func applyDecisionChange(previous: ResourceDecision, current: ResourceDecision) {
         if current.backfillBlocker != previous.backfillBlocker {
             update { $0.waitingFor = current.backfillBlocker }
         }
@@ -1346,16 +1390,17 @@ nonisolated final class Engine: @unchecked Sendable {
     /// vectors go with it; keyword search keeps working, and the next panel open brings both back.
     private func scheduleIdleExit() {
         encoderIdleExit?.cancel()
+        let timeout = lock.withLock { encoderIdleSeconds }
         let exit = DispatchWorkItem { [self] in
             guard encoder != nil else { return }
-            log("encoder: idle for \(Int(encoderIdleSeconds)) s, stopping")
+            log("encoder: idle for \(Int(timeout)) s, stopping")
             stopEncoder()
             searchQueue.async { [self] in
                 _ = self.releaseVectorsIfLoaded()
             }
         }
         encoderIdleExit = exit
-        encoderQueue.asyncAfter(deadline: .now() + encoderIdleSeconds, execute: exit)
+        encoderQueue.asyncAfter(deadline: .now() + timeout, execute: exit)
     }
 
     private func stopEncoder() {

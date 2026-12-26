@@ -38,6 +38,10 @@ final class Previews {
         return image
     }
 
+    func applyLimits(totalCostLimit: Int) {
+        cache.totalCostLimit = totalCostLimit
+    }
+
     func clear() {
         cache.removeAllObjects()
     }

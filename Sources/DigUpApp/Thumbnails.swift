@@ -47,6 +47,11 @@ final class Thumbnails {
         }
     }
 
+    func applyLimits(countLimit: Int, totalCostLimit: Int) {
+        cache.countLimit = countLimit
+        cache.totalCostLimit = totalCostLimit
+    }
+
     func clear() {
         cache.removeAllObjects()
     }
