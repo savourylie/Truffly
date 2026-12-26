@@ -9,7 +9,15 @@ import SwiftUI
 /// that matched. Cached while the panel or a window is open, and dropped with the thumbnails when they close.
 final class Previews {
     static let shared = Previews()
-    private let cache = NSCache<NSString, NSImage>()
+    struct Picture {
+        let image: NSImage
+        let count: Int
+    }
+    private let cache = NSCache<NSString, Box>()
+    private final class Box {
+        let picture: Picture
+        init(_ picture: Picture) { self.picture = picture }
+    }
     /// The text of a document's passage or a stretch of code (`Engine.text(ofSegment:code:)`), set when the app starts.
     var passage: (Int64, Bool) async -> String? = { _, _ in nil }
 
@@ -18,24 +26,36 @@ final class Previews {
     }
 
     func cached(_ row: ResultRow, side: CGFloat) -> NSImage? {
-        cache.object(forKey: key(row, side))
+        cache.object(forKey: key(row, side))?.picture.image
     }
 
     func load(_ row: ResultRow, side: CGFloat, scale: CGFloat) async -> NSImage? {
-        if let image = cached(row, side: side) { return image }
-        guard row.url.canPreviewLocally else { return await Thumbnails.cloudImage(row.url) }
+        await picture(row, side: side, scale: scale, focus: 0)?.image
+    }
+
+    func picture(_ row: ResultRow, side: CGFloat, scale: CGFloat, focus: Int) async -> Picture? {
+        let key = key(row, side, focus)
+        if let cached = cache.object(forKey: key) { return cached.picture }
+        guard row.url.canPreviewLocally else {
+            return await Thumbnails.cloudImage(row.url).map { Picture(image: $0, count: 0) }
+        }
+        var count = 0
         var picture: CGImage?
         if row.kind == .video, let loc = row.loc {
             picture = await Self.frame(of: row.url, at: loc, pixels: side * scale)
         } else if let page = row.page {
-            picture = await Self.page(page, of: row.url, pixels: side * scale, marking: row.foundWords + row.terms)
+            let rendered = await Self.page(page, of: row.url, pixels: side * scale,
+                                           marking: row.foundWords + row.terms, focus: focus)
+            picture = rendered?.0
+            count = rendered?.1 ?? 0
         }
-        if picture == nil { picture = await Self.thumbnail(row.url, side: side, scale: scale) }
+        if picture == nil, row.url.canPreviewLocally { picture = await Self.thumbnail(row.url, side: side, scale: scale) }
         guard let picture else { return nil }
         let image = NSImage(cgImage: picture, size: NSSize(width: CGFloat(picture.width) / scale,
                                                            height: CGFloat(picture.height) / scale))
-        cache.setObject(image, forKey: key(row, side), cost: picture.bytesPerRow * picture.height)
-        return image
+        let result = Picture(image: image, count: count)
+        cache.setObject(Box(result), forKey: key, cost: picture.bytesPerRow * picture.height)
+        return result
     }
 
     func applyLimits(totalCostLimit: Int) {
@@ -47,8 +67,8 @@ final class Previews {
     }
 
     /// What a picture depends on: the file, the page or moment, and for a page the words marked on it.
-    func key(_ row: ResultRow, _ side: CGFloat) -> NSString {
-        "\(Int(side)) \(row.previewKey) \(row.page == nil ? "" : (row.foundWords + row.terms).joined(separator: " "))"
+    func key(_ row: ResultRow, _ side: CGFloat, _ focus: Int = 0) -> NSString {
+        "\(focus) \(row.modified.timeIntervalSince1970) \(Int(side)) \(row.previewKey) \(row.page == nil ? "" : (row.foundWords + row.terms).joined(separator: " "))"
             as NSString
     }
 
@@ -65,16 +85,17 @@ final class Previews {
     /// Page `number` (1-based), fitted into a square of `pixels`, with `words` marked where they're on it, the way
     /// Preview marks what you searched for. With marks, it shows the band of the page around them (as wide as the page,
     /// 2:3 as high), so the words can be read in a small preview.
-    private nonisolated static func page(_ number: Int, of url: URL, pixels: CGFloat, marking words: [String]) async
-        -> CGImage? {
+    private nonisolated static func page(_ number: Int, of url: URL, pixels: CGFloat, marking words: [String],
+                                         focus: Int) async -> (CGImage, Int)? {
         await Task.detached(priority: .userInitiated) {
-            guard let document = PDFDocument(url: url),
+            guard url.canPreviewLocally, let document = PDFDocument(url: url),
                   let page = document.page(at: max(0, number - 1)) ?? document.page(at: 0) else { return nil }
             let transform = page.transform(for: .cropBox)
             let bounds = page.bounds(for: .cropBox).applying(transform)
             let marks = Self.places(of: words, on: page)
             var shown = CGRect(origin: .zero, size: bounds.size)
-            if let first = marks.first?.applying(transform) {
+            let active = marks.indices.contains(focus) ? focus : 0
+            if let first = marks.dropFirst(active).first?.first?.applying(transform) {
                 let height = min(bounds.height, bounds.width / 1.5)
                 let top = min(max(0, first.midY - height * 0.55), bounds.height - height)
                 shown = CGRect(x: 0, y: top, width: bounds.width, height: height)
@@ -93,23 +114,21 @@ final class Previews {
                 context.concatenate(transform)
                 context.setBlendMode(.multiply)
                 context.setFillColor(CGColor(red: 1, green: 0.85, blue: 0.1, alpha: 0.85))
-                for rect in marks { context.fill(rect.insetBy(dx: -1, dy: -1)) }
+                for rect in marks.joined() { context.fill(rect.insetBy(dx: -1, dy: -1)) }
+                context.setStrokeColor(CGColor(red: 0.85, green: 0.32, blue: 0, alpha: 1))
+                for rect in marks[active] { context.stroke(rect.insetBy(dx: -2, dy: -2)) }
             }
-            return context.makeImage()
+            return context.makeImage().map { ($0, marks.count) }
         }.value
     }
 
     /// Where `words` are on `page` (as keyword search finds them: `SearchText.matches`), in page space.
-    private nonisolated static func places(of words: [String], on page: PDFPage) -> [CGRect] {
-        guard let text = page.string, !text.isEmpty else { return [] }
-        var rects: [CGRect] = []
-        for word in Set(words.filter { $0.count >= 2 }) {
-            for found in SearchText.matches(of: word, in: text).prefix(200) {
-                guard let selection = page.selection(for: NSRange(found, in: text)) else { continue }
-                rects += selection.selectionsByLine().map { $0.bounds(for: page) }
-            }
+    private nonisolated static func places(of words: [String], on page: PDFPage) -> [[CGRect]] {
+        guard let text = page.string else { return [] }
+        return PreviewMatches.ranges(in: text, words: words).prefix(500).compactMap { range in
+            let rects = page.selection(for: range)?.selectionsByLine().map { $0.bounds(for: page) } ?? []
+            return rects.isEmpty ? nil : rects
         }
-        return rects
     }
 
     /// Quick Look's picture of the file (the system caches these across apps).
@@ -135,6 +154,7 @@ struct PreviewPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PreviewPicture(row: row, size: imageSize, open: open)
+                .id("\(row.segmentID)|\(Previews.shared.key(row, max(imageSize.width, imageSize.height)))")
                 .frame(maxWidth: .infinity)
             VStack(alignment: .leading, spacing: 3) {
                 Text(row.title)
@@ -190,6 +210,9 @@ struct PreviewPicture: View {
     var open: () -> Void = {}
     @State private var image: NSImage?
     @State private var loaded = false
+    @State private var focus = 0
+    @State private var count = 0
+    private var identity: String { Previews.shared.key(row, max(size.width, size.height)) as String }
     @Environment(\.displayScale) private var scale
 
     var body: some View {
@@ -207,7 +230,7 @@ struct PreviewPicture: View {
                 Passage(row: row)
                     .frame(maxWidth: size.width, maxHeight: size.height)
                     .onTapGesture(count: 2, perform: open)
-            } else if row.moment != nil, let player = PreviewPlayback.shared.player,
+            } else if row.url.canPreviewLocally, row.moment != nil, let player = PreviewPlayback.shared.player,
                       PreviewPlayback.shared.isCurrent(row) {
                 PlayerView(player: player)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -219,7 +242,7 @@ struct PreviewPicture: View {
                     .overlay(alignment: .bottomLeading) { marks }
                     .contentShape(Rectangle())
                     .onTapGesture(count: 2, perform: open)
-                    .overlay { if row.moment != nil { PlayButton(row: row) } }
+                    .overlay { if row.moment != nil && row.url.canPreviewLocally { PlayButton(row: row) } }
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
@@ -229,7 +252,8 @@ struct PreviewPicture: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(Color.primary.opacity(0.05))
                     .overlay {
-                        Image(nsImage: NSWorkspace.shared.icon(forFile: row.url.path))
+                        (row.url.canPreviewLocally ? Image(nsImage: NSWorkspace.shared.icon(forFile: row.url.path))
+                         : Image(systemName: "doc"))
                             .resizable()
                             .frame(width: 64, height: 64)
                             .opacity(loaded ? 1 : 0.4)
@@ -241,31 +265,56 @@ struct PreviewPicture: View {
             }
         }
         .frame(height: row.kind == .audio ? min(size.height, 150) : size.height)
+        .overlay(alignment: .topTrailing) {
+            if count > 1 && row.url.canPreviewLocally {
+                HStack {
+                    Button { focus = (focus + count - 1) % count } label: { Image(systemName: "chevron.left") }
+                        .accessibilityLabel("Previous match on page")
+                    Text("\(focus + 1) of \(count)").monospacedDigit()
+                    Button { focus = (focus + 1) % count } label: { Image(systemName: "chevron.right") }
+                        .accessibilityLabel("Next match on page")
+                }
+                .controlSize(.small).padding(6).background(.regularMaterial, in: Capsule()).padding(6)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if !row.url.canPreviewLocally {
+                let cached = image != nil || row.excerpt != nil
+                let status = row.url.isPreviewPlaceholder ? "Download in Finder" : "File unavailable"
+                Label(cached ? "Cached preview · " + status : status,
+                      systemImage: "icloud")
+                    .font(.caption).padding(6).background(.regularMaterial, in: Capsule()).padding(6)
+                    .help("Download cloud files in Finder to preview the original.")
+            }
+        }
         .onChange(of: row.previewKey) { PreviewPlayback.shared.stop() }
         // The pane went away (the weaker-matches row selected, no results, the window's preview hidden): no sound
         // without its controls.
         .onDisappear { if PreviewPlayback.shared.isCurrent(row) { PreviewPlayback.shared.stop() } }
-        .task(id: Previews.shared.key(row, max(size.width, size.height))) {
-            guard row.segment != .chunk, row.kind != .code else { return }
-            let side = max(size.width, size.height)
-            image = Previews.shared.cached(row, side: side)
-            loaded = image != nil
-            if image == nil {
-                image = await Previews.shared.load(row, side: side, scale: scale)
-                loaded = true
-            }
+        .task(id: "\(identity)|\(focus)|\(row.url.canPreviewLocally)") {
+            guard row.segment != .chunk, row.kind != .code, row.kind != .audio,
+                  !(row.kind == .doc && row.excerpt != nil) else { return }
+            loaded = false
+            let result = await Previews.shared.picture(row, side: max(size.width, size.height),
+                                                       scale: scale, focus: focus)
+            guard !Task.isCancelled else { return }
+            image = result?.image
+            count = result?.count ?? 0
+            loaded = true
         }
     }
 
     /// The page or moment that matched, on the picture; for a video, where in it.
     @ViewBuilder private var marks: some View {
         if !row.url.canPreviewLocally && (row.kind == .video || row.kind == .pdf) {
-            PlaceBadge(text: row.kind == .pdf ? "First page" : "Video preview", onImage: true)
+            if let moment = row.moment {
+                PlaceBadge(text: "Match at " + ResultRow.clock(moment), onImage: true)
+            }
         } else if let place = row.place {
             VStack(alignment: .leading, spacing: 7) {
-                PlaceBadge(text: place, onImage: true)
+                PlaceBadge(text: row.kind == .video ? row.videoLabel(place) : place, onImage: true)
                 if row.kind == .video, let loc = row.loc, let duration = row.duration, duration > 0 {
-                    MomentBar(start: loc, end: row.locEnd ?? loc + 3, duration: duration, onImage: true)
+                    MomentBar(start: loc, end: row.previewEnd(loc), duration: duration, onImage: true)
                 }
             }
             .padding(10)
@@ -290,19 +339,20 @@ struct AudioMoment: View {
                 Image(systemName: "waveform")
                     .font(.system(size: 54, weight: .light))
                     .foregroundStyle(Brand.gradient)
-                Button { playback.toggle(row) } label: {
+                Button { if row.url.canPreviewLocally { playback.toggle(row) } } label: {
                     Image(systemName: playback.isCurrent(row) && playback.isPlaying ? "pause.circle.fill"
                                                                                      : "play.circle.fill")
                         .font(.system(size: 34))
                         .foregroundStyle(Color.accentColor)
                 }
                 .buttonStyle(.plain)
+                .disabled(!row.url.canPreviewLocally)
                 .help(row.loc.map { "Play from \(ResultRow.clock($0))" } ?? "Play")
             }
             if let loc = row.loc {
                 VStack(spacing: 5) {
                     if let duration = row.duration, duration > 0 {
-                        MomentBar(start: loc, end: row.locEnd ?? loc + 30, duration: duration,
+                        MomentBar(start: loc, end: row.previewEnd(loc), duration: duration,
                                   playhead: playback.isCurrent(row) ? playback.time : nil)
                             .frame(maxWidth: 260)
                     }
@@ -319,7 +369,7 @@ struct AudioMoment: View {
 
     /// "0:25 – 0:55 of 3:12"
     private func span(from start: Double) -> String {
-        let end = row.locEnd ?? start + 30
+        let end = row.previewEnd(start)
         let total = row.duration.map { " of " + ResultRow.clock($0) } ?? ""
         return ResultRow.clock(start) + " – " + ResultRow.clock(end) + total
     }
@@ -356,7 +406,7 @@ struct PlayButton: View {
     let row: ResultRow
 
     var body: some View {
-        Button { PreviewPlayback.shared.play(row) } label: {
+        Button { if row.url.canPreviewLocally { PreviewPlayback.shared.play(row) } } label: {
             Image(systemName: "play.fill")
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(.white)
@@ -395,7 +445,12 @@ struct Passage: View {
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.12),
                                                                                     lineWidth: 0.5))
         .shadow(color: .black.opacity(0.15), radius: 5, y: 2)
-        .task(id: row.previewKey) { text = row.segment == .name ? nil : await Previews.shared.passage(row.segmentID, false) }
+        .task(id: row.segmentID) {
+            text = nil
+            guard row.segment != .name else { return }
+            let passage = await Previews.shared.passage(row.segmentID, false)
+            if !Task.isCancelled { text = passage }
+        }
     }
 
     /// "Part 2 of 5", when the document has more than one.
@@ -409,8 +464,8 @@ struct Passage: View {
     /// Up to ~900 characters from just before the first marked word, the words marked like a search in Preview.
     private var marked: AttributedString {
         let source = text ?? row.excerpt?.replacingOccurrences(of: "«", with: "").replacingOccurrences(of: "»", with: "") ?? ""
-        let words = Set((row.foundWords + row.terms).filter { $0.count >= 2 })
-        let first = words.compactMap { SearchText.matches(of: $0, in: source).first?.lowerBound }.min()
+        let words = row.foundWords + row.terms
+        let first = PreviewMatches.ranges(in: source, words: words).first.flatMap { Range($0, in: source)?.lowerBound }
         var start = source.startIndex
         if let first, source.distance(from: source.startIndex, to: first) > 200 {
             start = source.index(first, offsetBy: -160)
@@ -420,12 +475,10 @@ struct Passage: View {
         let lead = start > source.startIndex ? "…" : ""
         var result = AttributedString(lead + window + (source.distance(from: start, to: source.endIndex) > 900 ? "…" : ""))
         let shown = String(result.characters)
-        for word in words {
-            for found in SearchText.matches(of: word, in: shown) {
-                guard let range = Range(found, in: result) else { continue }
-                result[range].backgroundColor = Color(red: 1, green: 0.86, blue: 0.2)
-                result[range].foregroundColor = .black
-            }
+        for hit in PreviewMatches.ranges(in: shown, words: words) {
+            guard let found = Range(hit, in: shown), let range = Range(found, in: result) else { continue }
+            result[range].backgroundColor = Color(red: 1, green: 0.86, blue: 0.2)
+            result[range].foregroundColor = .black
         }
         return result
     }
@@ -521,5 +574,17 @@ struct CodeLines: View {
             }
         }
         return result
+    }
+}
+
+private extension ResultRow {
+    func previewEnd(_ start: Double) -> Double {
+        PreviewMatches.end(start: start, reported: locEnd, duration: duration, fallback: segment == .audio ? 30 : 3)
+    }
+
+    func videoLabel(_ place: String) -> String {
+        guard let moment else { return place }
+        let end = locEnd == nil ? "" : " – " + Self.clock(previewEnd(moment))
+        return place + end + (duration.map { " of " + Self.clock($0) } ?? "")
     }
 }
