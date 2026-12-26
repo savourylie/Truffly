@@ -6,18 +6,30 @@ Remember a detail but forgot the filename? Press **⌥ ⇧ ⌘ Space** and descr
 
 <p align="center"><img src="docs/truffly-welcome.png" width="480" alt="Truffly welcome screen"></p>
 
-## Run Truffly on your Mac
+**v0.1.0-beta.1 is unreleased.** There is no public installer or automatic update channel. The instructions below build a locally signed development copy.
+
+[FAQ](docs/FAQ.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Changelog](CHANGELOG.md) · [Draft beta notes](docs/v0.1.0-beta.1.md)
+
+## Build and run on macOS 14 or later
 
 Install the full Xcode app with Swift 6.2 or later and either CMake or uv. The first build needs an internet connection to fetch llama.cpp.
 
 ```sh
+git clone https://github.com/savourylie/Truffly.git
+cd Truffly
 ./build.sh
 open build.noindex/Truffly.app
 ```
 
-Start with a small local folder. Truffly downloads an AI model of about 865 MB on first use. Indexing and search run on your Mac. Your cloud provider may download files that are only available online.
+## Try your first search
 
-Truffly uses its own preferences and stores its data in `~/Library/Application Support/Truffly`. If you also use DigUp, build a separate index for Truffly. This alpha uses local signing. Public installers and automatic updates are not available yet.
+1. Click **Get Started** to begin downloading the model from Hugging Face (about 865 MB). Truffly checks common folders to estimate indexing time.
+2. Choose a small local folder containing a few familiar files. Leave cloud indexing off for this test. Wait for the model and indexing to finish.
+3. Press **⌥ ⇧ ⌘ Space** or choose **Search…** from the Truffly menu. For a folder of travel photos, try describing a scene you know is there, such as “a red suitcase at the station.”
+
+Indexing and search run on your Mac. Your cloud provider may download files that are only available online.
+
+Truffly uses its own preferences and stores its data in `~/Library/Application Support/Truffly`. If you also use DigUp, build a separate index for Truffly.
 
 ## Cloud thumbnails
 
@@ -31,7 +43,7 @@ Pause indexing or stop the task to release temporary downloads. A change to your
 
 After building, run `swift test` and `scripts/check-truffly.sh`. To test indexing and search in a temporary directory, pass the path to your model folder as the first argument to the script.
 
-[Design guide](DESIGN.md) · [Icon generation](Resources/AppIcon/README.md) · [Website](website/index.html) · [Development plan](docs/truffly-independence.md)
+[Report a bug](https://github.com/savourylie/Truffly/issues/new/choose) · [Contributing](CONTRIBUTING.md) · [Design guide](DESIGN.md) · [Icon generation](Resources/AppIcon/README.md) · [Website](website/index.html) · [Development plan](docs/truffly-independence.md)
 
 ## Credits
 

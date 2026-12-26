@@ -17,12 +17,13 @@ output{display:block;border-top:1px solid #ffffff42;padding-top:20px;margin-top:
 <header><strong>Truffly</strong><span>macOS 14+ · Private alpha</span></header>
 <main><div><h1 lang="en">Find what you<br>barely remember.</h1>
 <p>Forgot the filename? Press <kbd>⌥ ⇧ ⌘ Space</kbd> and describe a photo, a page in a document, or a moment in a recording. Truffly searches your Mac for a match.</p>
-<a href="#examples">Try a sample search ↓</a></div><img src="pig.svg" alt="Truffly the piglet"></main>
+<a href="#examples">View sample matches ↓</a></div><img src="pig.svg" alt="Truffly the piglet"></main>
 <section id="examples"><h2>What do you remember?</h2>
+<p>These examples use fictional files. This page cannot search your Mac.</p>
 <button aria-pressed="true">Photos</button><button aria-pressed="false">Documents</button><button aria-pressed="false">Audio</button>
 <output aria-live="polite">“an orange cat sunbathing by the window”<small>Sample match · IMG_4821.HEIC</small></output></section>
-<p>Truffly indexes only the folders you choose. Searches run on your Mac. Setup downloads an AI model of about 865 MB. Opening cloud-only files may also require an internet connection.</p>
-<footer><span>Truffly 0.1.0 · No public download yet</span><span>An independent fork of <a href="https://github.com/ARahim3/DigUp">DigUp</a></span></footer>
+<p>Truffly indexes only the folders you choose. Searches run on your Mac. Setup downloads an AI model of about 865 MB. Enabling cloud indexing can download files from your provider.</p>
+<footer><span>Truffly 0.1.0 · Beta pending · <a href="https://github.com/savourylie/Truffly">Build from source</a></span><span>An independent fork of <a href="https://github.com/ARahim3/DigUp">DigUp</a></span></footer>
 <script>
 const examples=[['an orange cat sunbathing by the window','IMG_4821.HEIC'],['the part of my lease about pets','Lease.pdf · Page 4'],['when we decided to delay the launch','Weekly meeting.m4a · 12:36']]
 const buttons=document.querySelectorAll('button')
