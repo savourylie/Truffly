@@ -2,9 +2,14 @@
 # Run after ./build.sh. Optional argument: local model directory for an isolated search smoke test.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app=build.noindex/Truffly.app
+source scripts/macos-version.sh
+app="${CHECK_APP:-build.noindex/Truffly.app}"
 plist="$app/Contents/Info.plist"
 helper="$app/Contents/Helpers/truffly"
+[[ "$(plutil -extract CFBundleShortVersionString raw "$plist")" == "$VERSION" ]]
+[[ "$(plutil -extract CFBundleVersion raw "$plist")" == "$BUILD_NUMBER" ]]
+[[ "$(plutil -extract TrufflyChannel raw "$plist")" == "$CHANNEL" ]]
+[[ "$(plutil -extract TrufflyDisplayVersion raw "$plist")" == "$DISPLAY_VERSION" ]]
 codesign --verify --strict --deep "$app"
 [[ "$(plutil -extract CFBundleIdentifier raw "$plist")" == io.github.savourylie.Truffly ]]
 [[ "$(plutil -extract CFBundleExecutable raw "$plist")" == Truffly ]]
