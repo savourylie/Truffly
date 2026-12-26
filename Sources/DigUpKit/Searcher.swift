@@ -29,6 +29,10 @@ public struct SearchHit: Sendable {
 /// the distribution comes for free, and only segments that stand out (`zGate`) count as meaning matches. That also
 /// gives an honest "nothing found". Words rescue what a vector can't hold exactly: codes, IDs and names.
 public final class Searcher {
+    public static let defaultMaxScoreWorkers = PerformanceMode.balanced.profile.maxScoreWorkers
+    static let maxPreallocatedScoreWorkers = PerformanceMode.allCases.map(\.profile.maxScoreWorkers).max()
+        ?? defaultMaxScoreWorkers
+
     let store: IndexStore
     private var matrix: VectorStorage?   // rows × 768 float16, row-major
     private var rowFile: [Int64] = []
@@ -40,6 +44,7 @@ public final class Searcher {
     private var fileKindLoaded = false
     private var loadedDataVersion: Int64?
     private var loadedTotalChanges: Int64?
+    public private(set) var maxScoreWorkers: Int
     public private(set) var vectorSource: String?
     /// False after `releaseVectors()` (or `loadVectors: false`): keyword search still works, and the next search with
     /// a query vector loads them again.
@@ -47,18 +52,32 @@ public final class Searcher {
 
     public var vectorCount: Int { rowFile.count }
 
+    /// Effective parallel worker count for the currently loaded vector matrix (`0` when vectors are unloaded).
+    var activeScoreWorkers: Int {
+        guard let matrix else { return 0 }
+        return min(max(1, maxScoreWorkers), matrix.workers)
+    }
+
     /// This is the code index's searcher (`IndexStore.codeFile`): names are looked up as names (`CodeLookup`).
     public var isCode: Bool { store.file.lastPathComponent == IndexStore.codeFile }
 
     /// With `loadVectors: false` only keyword search is ready; vectors load on the first meaning search. The app
     /// uses that to stay small while idle: 20k vectors are ~30 MB, and 1M vectors are ~1.5 GB.
-    public init(store: IndexStore, loadVectors: Bool = true) throws {
+    public init(store: IndexStore, loadVectors: Bool = true,
+                maxScoreWorkers: Int = Searcher.defaultMaxScoreWorkers) throws {
         self.store = store
+        self.maxScoreWorkers = max(1, maxScoreWorkers)
         if loadVectors {
             try reload()
         } else {
             vectorSource = try store.meta("vector_source")
         }
+    }
+
+    /// Updates the ceiling on parallel vector-scoring workers (clamped to `>= 1` and the loaded buffer capacity).
+    /// Call on the searcher's owning queue so it never races an in-flight `search()`.
+    public func setMaxScoreWorkers(_ maxWorkers: Int) {
+        maxScoreWorkers = max(1, maxWorkers)
     }
 
     /// Reloads vectors only if the database changed since the last load (checked via `PRAGMA data_version` and
@@ -103,9 +122,10 @@ public final class Searcher {
     }
 
     /// Loads vectors from an independent database connection (safe to call off the searcher's queue).
-    public static func loadSnapshot(directory: URL, file: String = IndexStore.mainFile) throws -> VectorSnapshot {
+    public static func loadSnapshot(directory: URL, file: String = IndexStore.mainFile,
+                                    maxWorkers: Int = Searcher.defaultMaxScoreWorkers) throws -> VectorSnapshot {
         let store = try IndexStore(directory: directory, file: file)
-        return try buildSnapshot(from: store)
+        return try buildSnapshot(from: store, maxWorkers: maxWorkers)
     }
 
     /// Swaps a preloaded snapshot into this searcher.
@@ -126,11 +146,11 @@ public final class Searcher {
     /// Reads the files and all vectors again (after indexing added some).
     public func reload() throws {
         releaseVectors()
-        let snapshot = try Self.buildSnapshot(from: store)
+        let snapshot = try Self.buildSnapshot(from: store, maxWorkers: maxScoreWorkers)
         apply(snapshot)
     }
 
-    private static func buildSnapshot(from store: IndexStore) throws -> VectorSnapshot {
+    private static func buildSnapshot(from store: IndexStore, maxWorkers: Int) throws -> VectorSnapshot {
         let dataVersion = store.db.dataVersion
         let totalChanges = store.db.totalChanges
         var fileKind: [Int64: FileKind] = [:]
@@ -140,7 +160,10 @@ public final class Searcher {
         let vectorSource = try store.meta("vector_source")
         var rows = 0
         try store.db.query("SELECT COUNT(*) FROM segments WHERE vec IS NOT NULL") { rows = Int($0.int(0)) }
-        guard let matrix = VectorStorage(rows: rows) else {
+        // Reserve up to the highest PerformanceMode ceiling (clamped to hardware capacity) so switching modes
+        // live scales worker count up or down immediately without reallocating the mmap region.
+        let scratchWorkers = max(max(1, maxWorkers), Self.maxPreallocatedScoreWorkers)
+        guard let matrix = VectorStorage(rows: rows, maxWorkers: scratchWorkers) else {
             return VectorSnapshot(matrix: nil, rowFile: [], rowSegment: [], rowModality: [], rowSetsScale: [],
                                   fileKind: fileKind, vectorSource: vectorSource,
                                   dataVersion: dataVersion, totalChanges: totalChanges)
@@ -600,13 +623,20 @@ public final class Searcher {
     }
 
     /// Cosine similarity of `query` with every stored vector (all are L2-normalized): a matrix-vector product, done a
-    /// block of rows at a time, each block turned into float32 first. Uses parallel worker slices above `parallelThreshold`.
-    private func score(_ query: [Float]) -> [Float] {
-        let rows = rowFile.count
+    /// block of rows at a time, each block turned into float32 first. Uses up to `maxWorkers` (defaulting to
+    /// `maxScoreWorkers`) clamped to `1...matrix.workers`.
+    func score(_ query: [Float], maxWorkers: Int? = nil) -> [Float] {
+        guard let matrix else { return [Float](repeating: 0, count: rowFile.count) }
+        let workers = min(max(1, maxWorkers ?? maxScoreWorkers), matrix.workers)
+        return Self.scoreRows(matrix: matrix, rows: rowFile.count, query: query, workers: workers)
+    }
+
+    static func scoreRows(matrix: VectorStorage, rows: Int, query: [Float], workers requestedWorkers: Int) -> [Float] {
         var scores = [Float](repeating: 0, count: rows)
-        guard let matrix, rows > 0 else { return scores }
-        let workers = matrix.workers
+        guard rows > 0, query.count == Vectors.dimension else { return scores }
         let blockRows = VectorStorage.blockRows
+        let totalBlocks = (rows + blockRows - 1) / blockRows
+        let workers = min(max(1, requestedWorkers), matrix.workers, totalBlocks)
         let dim = Vectors.dimension
         let halvesAddr = UInt(bitPattern: matrix.halves)
         let blocksAddr = UInt(bitPattern: matrix.block)
@@ -625,10 +655,15 @@ public final class Searcher {
                     }
                     return
                 }
-                let chunk = (rows + workers - 1) / workers
+                // Partition on whole `blockRows` boundaries so every `vDSP_mmul` call receives the exact same
+                // batch size regardless of worker count (bit-for-bit identical scores and balanced worker slices).
+                let baseBlocks = totalBlocks / workers
+                let extraBlocks = totalBlocks % workers
                 DispatchQueue.concurrentPerform(iterations: workers) { worker in
-                    let start = worker * chunk
-                    let end = min(rows, start + chunk)
+                    let firstBlock = worker * baseBlocks + min(worker, extraBlocks)
+                    let blockCount = baseBlocks + (worker < extraBlocks ? 1 : 0)
+                    let start = firstBlock * blockRows
+                    let end = min(rows, start + blockCount * blockRows)
                     guard start < end else { return }
                     let baseHalves = UnsafePointer<Float16>(bitPattern: halvesAddr)!
                     let localBlock = UnsafeMutablePointer<Float>(bitPattern: blocksAddr)! + worker * blockRows * dim
