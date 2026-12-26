@@ -223,7 +223,7 @@ struct ResultSet: Equatable {
 
     init(_ hits: [SearchHit], query: String = "", rowsPerGroup: Int = .max) {
         let strong = Searcher.strongCount(hits)
-        let terms = Searcher.terms(query)
+        let terms = PreviewMatches.terms(for: query)
         var order: [ResultGroupKind] = []
         var byGroup: [ResultGroupKind: [ResultRow]] = [:]
         ranked = hits.prefix(strong).map { ResultRow($0, terms: terms) }

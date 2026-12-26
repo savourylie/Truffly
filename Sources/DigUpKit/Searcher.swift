@@ -259,6 +259,11 @@ public final class Searcher {
 
     // Exclude the whole file even when a different segment matched the positive query.
     private func matchingFiles(_ filter: SearchFilter) throws -> Set<Int64> {
+        #if os(macOS)
+        var filter = filter
+        filter.pathPrefixes = FolderSelection.indexPaths(filter.pathPrefixes)
+        filter.excludedPathPrefixes = FolderSelection.indexPaths(filter.excludedPathPrefixes)
+        #endif
         var files = Set<Int64>()
         try store.db.query("SELECT id, path, kind, mtime, size FROM files") { row in
             guard let kind = FileKind(rawValue: row.text(2) ?? ""),
@@ -268,7 +273,7 @@ public final class Searcher {
         }
         if !filter.excludedTerms.isEmpty {
             let pattern = filter.excludedTerms.map { term in
-                "\"" + term.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+                "\"" + SearchText.keywordTokens(term).replacingOccurrences(of: "\"", with: "\"\"") + "\""
             }.joined(separator: " OR ")
             try store.db.query("""
                 SELECT s.file FROM fts JOIN segments s ON s.id = fts.rowid WHERE fts MATCH ?
