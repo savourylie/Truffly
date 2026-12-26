@@ -90,6 +90,7 @@ final class IndexService: @unchecked Sendable {
             let again = try main.store.readAgainOnce()   // what older indexes couldn't read: scans' words, SVGs
             if again > 0 { emit(["event": "rescan", "files": again]) }
             for part in parts {
+                try? part.store.ensureVectorIndex()
                 try part.indexer.checkModel()   // a new model: everything is queued again
                 if let keepOnly = part.keepOnly {
                     let pruned = try part.store.prune(keepingUnder: keepOnly.map(\.path))

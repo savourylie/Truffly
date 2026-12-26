@@ -135,6 +135,7 @@ public final class IndexStore {
                 vec BLOB                  -- 768 × float16, L2-normalized
             );
             CREATE INDEX segments_file ON segments(file);
+            CREATE INDEX IF NOT EXISTS segments_vec ON segments(id) WHERE vec IS NOT NULL;
             CREATE VIRTUAL TABLE fts USING fts5(\(Self.ftsColumns));
             PRAGMA user_version = \(Self.schemaVersion);
             """)
@@ -317,6 +318,11 @@ public final class IndexStore {
         if file.lastPathComponent == Self.mainFile { CloudThumbnails.pruneIfPresent(in: directory) }
         #endif
         return gone.count
+    }
+
+    /// Ensures the partial vector index exists on older v5 databases without bumping `user_version`.
+    public func ensureVectorIndex() throws {
+        try db.execute("CREATE INDEX IF NOT EXISTS segments_vec ON segments(id) WHERE vec IS NOT NULL")
     }
 
     /// Queues every file again and forgets the fingerprint (after the model or settings changed).

@@ -482,17 +482,43 @@ public final class Indexer {
     @discardableResult
     public func run(limit: Int? = nil, only ids: Set<Int64>? = nil, shouldStop: () -> Bool = { false },
                     onEvent: (Event) -> Void = { _ in }) throws -> [String: Int] {
-        let queue = try store.pending(limit: limit, only: ids)
+        // Explicit ID sets (new-file bursts) stay small; full backfills stream in pages so large libraries don't keep
+        // hundreds of thousands of `FileRecord` paths resident in memory at once.
+        if let ids {
+            let queue = try store.pending(limit: limit, only: ids)
+            var states: [String: Int] = [:]
+            var done = 0
+            try process(Self.batches(queue).map { Job(files: $0) }, shouldStop: shouldStop) { _, job, results, seconds in
+                for (offset, file) in job.files.enumerated() {
+                    let (state, note) = results[offset]
+                    states[state, default: 0] += 1
+                    onEvent(Event(done: done + offset + 1, total: queue.count, path: file.path, kind: file.kind,
+                                  state: state, seconds: seconds, note: note))
+                }
+                done += job.files.count
+            }
+            return states
+        }
+        let pageSize = 512
+        let pendingTotal = try store.pendingCount()
+        let total = limit.map { min(pendingTotal, $0) } ?? pendingTotal
         var states: [String: Int] = [:]
         var done = 0
-        try process(Self.batches(queue).map { Job(files: $0) }, shouldStop: shouldStop) { _, job, results, seconds in
-            for (offset, file) in job.files.enumerated() {
-                let (state, note) = results[offset]
-                states[state, default: 0] += 1
-                onEvent(Event(done: done + offset + 1, total: queue.count, path: file.path, kind: file.kind,
-                              state: state, seconds: seconds, note: note))
+        while done < total, !shouldStop() {
+            let take = min(pageSize, total - done)
+            let page = try store.pending(limit: take)
+            guard !page.isEmpty else { break }
+            let before = done
+            try process(Self.batches(page).map { Job(files: $0) }, shouldStop: shouldStop) { _, job, results, seconds in
+                for (offset, file) in job.files.enumerated() {
+                    let (state, note) = results[offset]
+                    states[state, default: 0] += 1
+                    onEvent(Event(done: done + offset + 1, total: total, path: file.path, kind: file.kind,
+                                  state: state, seconds: seconds, note: note))
+                }
+                done += job.files.count
             }
-            done += job.files.count
+            if done == before { break }
         }
         return states
     }

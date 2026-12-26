@@ -6,7 +6,12 @@ import QuickLookThumbnailing
 /// so only visible rows cost anything, and the cache is dropped when the panel closes to keep the idle app small.
 final class Thumbnails {
     static let shared = Thumbnails()
-    private let cache = NSCache<NSString, NSImage>()
+    private let cache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 400
+        cache.totalCostLimit = 32 << 20
+        return cache
+    }()
     private var inFlight = 0
     private var waiters: [() -> Void] = []
 
@@ -26,7 +31,8 @@ final class Thumbnails {
         guard let cgImage = await Self.generate(url, side: side, scale: scale) else { return nil }
         let image = NSImage(cgImage: cgImage, size: NSSize(width: CGFloat(cgImage.width) / scale,
                                                            height: CGFloat(cgImage.height) / scale))
-        cache.setObject(image, forKey: "\(Int(side)) \(url.path)" as NSString)
+        cache.setObject(image, forKey: "\(Int(side)) \(url.path)" as NSString,
+                        cost: cgImage.bytesPerRow * cgImage.height)
         return image
     }
 

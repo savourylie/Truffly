@@ -109,11 +109,7 @@ Raw JSON output from this run: `build.noindex/bench/baseline.json` (gitignored u
 
 **HNSW is not warranted yet.** Exact brute-force vector search over 1,000,000 vectors already projects down to **~23 ms** (from 190.6 ms) with just three localized, exact-recall changes: parallelizing `score()`, single-pass zero-alloc `meaning()`, and threshold-filtering `best`.
 
-1. **Phase 3.2.2 — Memory, SQLite & Reload:**
-   - Stop reloading the entire matrix every 2 s during indexing (incremental append or refresh only on panel idle/finish + `reserveCapacity(rows)`).
-   - Add `totalCostLimit` / `countLimit` to `Thumbnails.cache`.
-   - Separate vector release timer (shorter than encoder or driven by panel close) + add `DispatchSource.makeMemoryPressureSource` eviction.
-   - Fix `CloudThumbnails.scan()` query plan flip, test partial index / row count cache for `vec IS NOT NULL`, benchmark cold `mmap_size`, and consider lazy `fileKind` lookup / `reload()` on demand.
+1. **Phase 3.2.2 — Memory, SQLite & Reload:** ✅ Done (results below)
 2. **Phase 3.2.3 — Search Latency:**
    - Fix **FTS5 BM25 latency** first (`AND`-first with `OR` fallback, defer `snippet()` until after top-100 file deduplication, evaluate cached coverage/FTS query shapes).
    - Parallelize `score()` (4–8 workers) + single-pass zero-alloc `meaning()` + threshold-filtered `best` dictionary.
@@ -123,3 +119,33 @@ Raw JSON output from this run: `build.noindex/bench/baseline.json` (gitignored u
    - Layer macOS memory-pressure events, active-search deprioritization of background helper, and thermal/battery throttling on top of `PowerPolicy`.
 4. **Phase 3.2.5 — Performance Modes (`Light` / `Balanced` / `Performance`):**
    - Map vector-retention window, thumbnail cache cap, indexing concurrency, and background reload behavior to the three modes, then re-run `scripts/bench-large-index.sh` to verify against this baseline.
+
+## Phase 3.2.2 results (December 25, 2026)
+
+Raw JSON output: `build.noindex/bench/phase-3.2.2.json` (`--iters 10 --skip-micro`).
+
+### Changes implemented
+
+- **`Searcher`:** Added `reloadIfChanged()` backed by `(PRAGMA data_version, sqlite3_total_changes64)`, added `reserveCapacity(rows)`, pushed `modality` and `setsScale` projection into SQL to eliminate ~3M per-row Swift `String` conversions at 1M vectors, and released `fileKind` during `loadVectors: false` / `releaseVectors()` with a per-query lazy SQL lookup fallback.
+- **`Engine` & `AppSettings`:** Added independent `vectorIdleSeconds` (default `min(encoderIdleSeconds, 120)` = 120 s) so 1.05–1.5 GiB vector matrices don't stay pinned for 10 min, installed `DispatchSource.makeMemoryPressureSource` (`.warning` clears caches and releases vectors; `.critical` also stops the warm encoder), and switched background indexing refreshes to `reloadIfChanged()` with adaptive cadence (`max(2 s | 10 s for >= 100k, lastReload * 10)`).
+- **`Thumbnails`:** Capped `Thumbnails.cache` at `countLimit = 400` and `totalCostLimit = 32 MiB` with real `bytesPerRow * height` costs.
+- **`Database` & `IndexStore`:** Raised `PRAGMA mmap_size` to 4 GiB on 64-bit platforms and added partial index `segments_vec ON segments(id) WHERE vec IS NOT NULL` (schema `user_version` remains 5; `IndexService` calls `ensureVectorIndex()` once for older v5 databases).
+- **`CloudThumbnails`:** Added unary `+` on `state` and `kind` in `scan()` to prevent SQLite's `files_state` + temp B-tree sort flip at 500k–1M rows.
+- **`Indexer`:** Paged `Indexer.run()` in 512-row chunks when `only ids == nil` to bound helper queue memory during huge backfills.
+
+### Before vs after
+
+| Metric | 10k | 100k | 500k | 1M |
+| --- | ---: | ---: | ---: | ---: |
+| `COUNT(*) ... vec IS NOT NULL` (ms) | 1.6 → **0.2** | 18.4 → **2.1** | 136.7 → **11.1** | 472.8 → **22.6** (**20.9×**) |
+| `Searcher.reload()` p50 (ms) | 9.5 → **6.9** | 100.4 → **74.6** | 634.3 → **496.3** | 1,684.4 → **1,213.4** (**-28%**) |
+| `Searcher.reload()` max (ms) | 11.0 → **8.9** | 120.2 → **93.2** | 749.1 → **541.0** | 1,969.2 → **1,530.6** (**-22%**) |
+| `kw-idle` `phys_footprint` Δ (MiB) | +0.1 → **+0.0** | +1.6 → **+0.0** | +5.1 → **+0.0** | +0.5 → **+0.0** |
+| `loaded` `phys_footprint` Δ (MiB) | +15.1 → +15.0 | +151.5 → +148.8 | +757.4 → **+741.7** | +1,483.5 → +1,481.1 |
+| DB size overhead from `segments_vec` | +0.1 MiB | +1.3 MiB | +6.6 MiB (+0.5%) | +13.0 MiB (+0.5%) |
+
+- **`EXPLAIN QUERY PLAN` confirmed at all four scales (10k–1M):**
+  - `COUNT(*) WHERE vec IS NOT NULL` → `SCAN segments USING INDEX segments_vec`
+  - `CloudThumbnails.scan()` → `SEARCH files USING INTEGER PRIMARY KEY (rowid>?)` (no temp B-tree sort)
+- **Verification:** `DigUpKitTests` **153 / 153**, `LlamaRuntimeTests` **7 / 7**, `./build.sh`, and `scripts/check-truffly.sh` passed.
+- Search latency (`multi`, `common`, `semOnly`, `2xWin`) is intentionally unchanged and queued for **Phase 3.2.3**.

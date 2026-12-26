@@ -174,6 +174,105 @@ import WinSDK
         #expect(try store.pendingCount() == 2)
         #expect(try store.prune(keepingUnder: chosen.map(\.path)) == 0)
     }
+
+    @Test func searcherReloadIfChangedAndLazyKinds() throws {
+        let indexDir = folder.appendingPathComponent("lazy-index")
+        let store = try IndexStore(directory: indexDir)
+        let pdfID = try store.insert(Candidate(path: "/docs/budget.pdf", kind: .pdf, size: 100, mtime: 1, inode: 10, device: 1))
+        let imgID = try store.insert(Candidate(path: "/photos/budget.jpg", kind: .image, size: 100, mtime: 1, inode: 11, device: 1))
+        var vec = [Float](repeating: 0, count: Vectors.dimension)
+        vec[0] = 1
+        try store.addSegment(file: pdfID, kind: .page, modality: .text, loc: 1, excerpt: "budget report",
+                             text: "budget report", vector: vec)
+        try store.addSegment(file: imgID, kind: .image, modality: .image, vector: vec)
+        try store.finish(pdfID, state: "done")
+        try store.finish(imgID, state: "done")
+
+        let searcher = try Searcher(store: store, loadVectors: false)
+        #expect(!searcher.vectorsLoaded)
+
+        // Keyword search with vectors unloaded still filters by kind and applies kindHints boost.
+        let filtered = try searcher.search("budget", queryVector: nil, kinds: [.pdf])
+        #expect(filtered.map(\.path) == ["/docs/budget.pdf"])
+        let hinted = try searcher.search("pdf budget", queryVector: nil)
+        #expect(hinted.first?.path == "/docs/budget.pdf")
+
+        // First reloadIfChanged loads vectors; immediate repeat is a no-op.
+        #expect(try searcher.reloadIfChanged())
+        #expect(searcher.vectorsLoaded)
+        #expect(searcher.vectorCount == 2)
+        #expect(try !searcher.reloadIfChanged())
+
+        // Same-connection write triggers reload.
+        let docID = try store.insert(Candidate(path: "/docs/notes.md", kind: .doc, size: 50, mtime: 1, inode: 12, device: 1))
+        try store.addSegment(file: docID, kind: .chunk, modality: .text, loc: 1, excerpt: "notes", text: "notes", vector: vec)
+        try store.finish(docID, state: "done")
+        #expect(try searcher.reloadIfChanged())
+        #expect(searcher.vectorCount == 3)
+
+        // Cross-connection write triggers reload via PRAGMA data_version.
+        let writer = try IndexStore(directory: indexDir)
+        let extraID = try writer.insert(Candidate(path: "/docs/extra.md", kind: .doc, size: 50, mtime: 1, inode: 13, device: 1))
+        try writer.addSegment(file: extraID, kind: .chunk, modality: .text, loc: 1, excerpt: "extra", text: "extra", vector: vec)
+        try writer.finish(extraID, state: "done")
+        #expect(try searcher.reloadIfChanged())
+        #expect(searcher.vectorCount == 4)
+
+        // After releaseVectors(), keyword search continues working with lazy kind lookups.
+        searcher.releaseVectors()
+        #expect(!searcher.vectorsLoaded)
+        let afterRelease = try searcher.search("budget", queryVector: nil, kinds: [.image])
+        #expect(afterRelease.map(\.path) == ["/photos/budget.jpg"])
+    }
+
+    @Test func vectorPartialIndexAndCloudScanPlan() throws {
+        let store = try IndexStore(directory: folder.appendingPathComponent("plans"))
+        var countPlan: [String] = []
+        try store.db.query("EXPLAIN QUERY PLAN SELECT COUNT(*) FROM segments WHERE vec IS NOT NULL") {
+            countPlan.append($0.text(3) ?? "")
+        }
+        #expect(countPlan.contains { $0.contains("segments_vec") })
+
+        // Verify unary + prevents files_state + temp B-tree sort flip at scale.
+        var scanPlan: [String] = []
+        try store.db.query("""
+            EXPLAIN QUERY PLAN SELECT \(IndexStore.fileColumns) FROM files WHERE id>? AND +state='done'
+            AND +kind IN ('image','screenshot','video','pdf') AND size<=? ORDER BY id LIMIT 256
+            """, [.int(0), .int(IndexOptions().maxCloudBytes)]) {
+            scanPlan.append($0.text(3) ?? "")
+        }
+        #expect(scanPlan.contains { $0.contains("INTEGER PRIMARY KEY") })
+        #expect(!scanPlan.contains { $0.contains("TEMP B-TREE") })
+    }
+
+    @Test func indexerRunStreamsAcrossPageBoundary() throws {
+        let docs = folder.appendingPathComponent("many-docs")
+        try FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+        let count = 520
+        for i in 0..<count {
+            try Data("short document number \(i) with searchable words here".utf8)
+                .write(to: docs.appendingPathComponent("doc_\(i).txt"))
+        }
+        let store = try IndexStore(directory: folder.appendingPathComponent("many-index"))
+        let indexer = try Indexer(store: store, options: IndexOptions()) { FakeEmbedder() }
+        let sync = try indexer.sync([docs])
+        #expect(sync.added == count)
+
+        var seenTotals = Set<Int>()
+        var lastDone = 0
+        let partial = try indexer.run(limit: 515, onEvent: { event in
+            seenTotals.insert(event.total)
+            lastDone = event.done
+        })
+        #expect(partial["done"] == 515)
+        #expect(lastDone == 515)
+        #expect(seenTotals == [515])
+        #expect(try store.pendingCount() == 5)
+
+        let rest = try indexer.run()
+        #expect(rest["done"] == 5)
+        #expect(try store.pendingCount() == 0)
+    }
 }
 
 /// Sets an environment variable of this process, or removes it (nil).

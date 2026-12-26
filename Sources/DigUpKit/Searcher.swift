@@ -37,6 +37,9 @@ public final class Searcher {
     /// False for the vectors the later pass adds (`Indexer.finishLongFiles`): scored, but they don't set the scale.
     private var rowSetsScale: [Bool] = []
     private var fileKind: [Int64: FileKind] = [:]
+    private var fileKindLoaded = false
+    private var loadedDataVersion: Int64?
+    private var loadedTotalChanges: Int64?
     public private(set) var vectorSource: String?
     /// False after `releaseVectors()` (or `loadVectors: false`): keyword search still works, and the next search with
     /// a query vector loads them again.
@@ -48,26 +51,58 @@ public final class Searcher {
     public var isCode: Bool { store.file.lastPathComponent == IndexStore.codeFile }
 
     /// With `loadVectors: false` only keyword search is ready; vectors load on the first meaning search. The app
-    /// uses that to stay small while idle: 20k vectors are ~30 MB.
+    /// uses that to stay small while idle: 20k vectors are ~30 MB, and 1M vectors are ~1.5 GB.
     public init(store: IndexStore, loadVectors: Bool = true) throws {
         self.store = store
-        if loadVectors { try reload() } else { try reloadFiles() }
+        if loadVectors {
+            try reload()
+        } else {
+            vectorSource = try store.meta("vector_source")
+        }
+    }
+
+    /// Reloads vectors only if the database changed since the last load (checked via `PRAGMA data_version` and
+    /// `sqlite3_total_changes64`). Returns `true` if a reload ran.
+    @discardableResult
+    public func reloadIfChanged() throws -> Bool {
+        if vectorsLoaded,
+           loadedDataVersion == store.db.dataVersion,
+           loadedTotalChanges == store.db.totalChanges {
+            return false
+        }
+        try reload()
+        return true
     }
 
     /// Reads the files and all vectors again (after indexing added some).
     public func reload() throws {
         releaseVectors()
+        let dataVersion = store.db.dataVersion
+        let totalChanges = store.db.totalChanges
         try reloadFiles()
         var rows = 0
         try store.db.query("SELECT COUNT(*) FROM segments WHERE vec IS NOT NULL") { rows = Int($0.int(0)) }
         guard let matrix = VectorStorage(rows: rows) else {
+            loadedDataVersion = dataVersion
+            loadedTotalChanges = totalChanges
             vectorsLoaded = true   // nothing to load
             return
         }
+        rowSegment.reserveCapacity(rows)
+        rowFile.reserveCapacity(rows)
+        rowModality.reserveCapacity(rows)
+        rowSetsScale.reserveCapacity(rows)
         let rowBytes = Vectors.dimension * MemoryLayout<Float16>.stride
         let steps = IndexOptions()
         try store.db.query("""
-            SELECT s.id, s.file, s.modality, s.vec, s.kind, s.loc, f.kind, CAST(json_extract(f.info, '$.pages') AS INTEGER)
+            SELECT s.id, s.file,
+                CASE s.modality WHEN 'text' THEN 1 WHEN 'image' THEN 2 WHEN 'audio' THEN 3 ELSE 0 END,
+                s.vec,
+                CASE WHEN f.kind = 'pdf'
+                     THEN (s.kind != 'chunk' AND COALESCE(CAST(json_extract(f.info, '$.pages') AS INTEGER), 0) > \(steps.bigPDFPages)
+                           AND CAST(COALESCE(s.loc, 0) AS INTEGER) > \(steps.pdfStep))
+                     ELSE (s.kind = 'chunk' AND CAST(COALESCE(s.loc, 0) AS INTEGER) > \(steps.docStep))
+                END
             FROM segments s JOIN files f ON f.id = s.file WHERE s.vec IS NOT NULL ORDER BY s.id
             """) { row in
             guard rowFile.count < rows,
@@ -75,25 +110,33 @@ public final class Searcher {
             else { return }
             rowSegment.append(row.int(0))
             rowFile.append(row.int(1))
-            rowModality.append(Modality(rawValue: row.text(2) ?? "") ?? .none)
-            // Past the first step of a long PDF (its pages) or document (its chunks).
-            let (kind, place) = (row.text(4), row.isNull(5) ? 0 : Int(row.double(5)))
-            let later = row.text(6) == "pdf"
-                ? kind != SegmentKind.chunk.rawValue && Int(row.int(7)) > steps.bigPDFPages && place > steps.pdfStep
-                : kind == SegmentKind.chunk.rawValue && place > steps.docStep
-            rowSetsScale.append(!later)
+            let mod: Modality
+            switch row.int(2) {
+            case 1: mod = .text
+            case 2: mod = .image
+            case 3: mod = .audio
+            default: mod = .none
+            }
+            rowModality.append(mod)
+            rowSetsScale.append(row.int(4) == 0)
         }
         self.matrix = matrix
+        loadedDataVersion = dataVersion
+        loadedTotalChanges = totalChanges
         vectorsLoaded = true
     }
 
-    /// Frees the vectors' memory; keyword search keeps working.
+    /// Frees the vectors' memory and the file-kind map; keyword search keeps working (looking up kinds on demand).
     public func releaseVectors() {
         matrix = nil
         rowFile = []
         rowSegment = []
         rowModality = []
         rowSetsScale = []
+        fileKind.removeAll(keepingCapacity: false)
+        fileKindLoaded = false
+        loadedDataVersion = nil
+        loadedTotalChanges = nil
         vectorsLoaded = false
     }
 
@@ -102,6 +145,7 @@ public final class Searcher {
         try store.db.query("SELECT id, kind FROM files") { row in
             fileKind[row.int(0)] = FileKind(rawValue: row.text(1) ?? "")
         }
+        fileKindLoaded = true
         vectorSource = try store.meta("vector_source")
     }
 
@@ -116,8 +160,23 @@ public final class Searcher {
                        zGate: Double = 2.0, wordWeight: Double? = nil, prefixLast: Bool = false) throws -> [SearchHit] {
         let wordWeight = wordWeight ?? (isCode ? Self.codeWordWeight : Self.wordWeight)
         if queryVector != nil, !vectorsLoaded { try reload() }
+        let fileKindLoaded = self.fileKindLoaded
         let fileKind = self.fileKind
-        let allowed = { (file: Int64) -> Bool in kinds == nil || fileKind[file].map { kinds!.contains($0) } ?? false }
+        var lazyKinds: [Int64: FileKind?] = [:]
+        func kind(of file: Int64) -> FileKind? {
+            if fileKindLoaded { return fileKind[file] }
+            if let cached = lazyKinds[file] { return cached }
+            var found: FileKind?
+            try? store.db.query("SELECT kind FROM files WHERE id = ?", [.int(file)]) {
+                found = FileKind(rawValue: $0.text(0) ?? "")
+            }
+            lazyKinds[file] = .some(found)
+            return found
+        }
+        let allowed = { (file: Int64) -> Bool in
+            guard let kinds else { return true }
+            return (fileKindLoaded ? fileKind[file] : kind(of: file)).map { kinds.contains($0) } ?? false
+        }
 
         // Meaning: score every vector on this query's scale (`meaning`), keep each file's best segment.
         var best: [Int64: (z: Double, cosine: Double, row: Int)] = [:]
@@ -183,7 +242,7 @@ public final class Searcher {
         var scored: [Int64: Double] = [:]
         for file in candidates {
             var score = meaningWeight * max(best[file]?.z ?? 0, 0) + wordsWeight * pow(coverage[file] ?? 0, 1.5)
-            if let kind = fileKind[file], hinted.contains(kind) { score += 1 }
+            if !hinted.isEmpty, let kind = kind(of: file), hinted.contains(kind) { score += 1 }
             scored[file] = score
         }
 
