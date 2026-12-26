@@ -1326,8 +1326,10 @@ nonisolated final class Engine: @unchecked Sendable {
     /// awake (after even 150 ms idle a query takes ~19 ms instead of ~6), and when typing pauses the vector is
     /// usually ready. Skipped when newer text arrives before its turn.
     func embedAhead(_ text: String, code: Bool = false) {
+        let text = SearchFilter.parse(text).query
         let key = Self.cacheKey(text, code: code)
         lock.withLock { newestTyped = key }
+        guard !text.isEmpty else { return }
         encoderQueue.async { [self] in
             guard lock.withLock({ newestTyped }) == key else { return }
             _ = vector(for: text, code: code)
@@ -1340,6 +1342,8 @@ nonisolated final class Engine: @unchecked Sendable {
     /// The query's vector, or nil when the encoder can't run (keyword results still work). Also nil, at once, for
     /// text that's no longer the newest typed: its results would be thrown away.
     func embedQuery(_ text: String, code: Bool = false) async -> QueryVector? {
+        let text = SearchFilter.parse(text).query
+        guard !text.isEmpty else { return nil }
         let key = Self.cacheKey(text, code: code)
         return await withCheckedContinuation { continuation in
             encoderQueue.async { [self] in

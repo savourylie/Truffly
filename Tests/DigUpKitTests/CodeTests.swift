@@ -288,6 +288,8 @@ import Testing
         #expect(try store.info(of: id)["lines"] == "74")
         // Keyword search finds the function's name in its stretch; the main index (index.sqlite) has nothing.
         let hits = try Searcher(store: store).search("retryWithBackoff", queryVector: nil)
+        let filtered = try Searcher(store: store).search("retryWithBackoff kind:code", queryVector: nil)
+        #expect(filtered.first?.segmentID == hits.first?.segmentID)
         #expect(hits.first?.segment == .lines && hits.first?.loc == 1 && hits.first?.locEnd == 24)
         let main = try IndexStore(directory: index)
         #expect(try main.files(under: [folder.path]).isEmpty)

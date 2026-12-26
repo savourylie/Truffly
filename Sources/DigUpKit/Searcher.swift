@@ -257,10 +257,35 @@ public final class Searcher {
                        isCancelled: isCancelled)
     }
 
-    private func searchCore(_ text: String, queryVector: [Float]?, kinds: Set<FileKind>?, limit: Int,
+    // Exclude the whole file even when a different segment matched the positive query.
+    private func matchingFiles(_ filter: SearchFilter) throws -> Set<Int64> {
+        var files = Set<Int64>()
+        try store.db.query("SELECT id, path, kind, mtime, size FROM files") { row in
+            guard let kind = FileKind(rawValue: row.text(2) ?? ""),
+                  filter.matches(path: row.text(1) ?? "", kind: kind, modified: row.double(3), size: row.int(4))
+            else { return }
+            files.insert(row.int(0))
+        }
+        if !filter.excludedTerms.isEmpty {
+            let pattern = filter.excludedTerms.map { term in
+                "\"" + term.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+            }.joined(separator: " OR ")
+            try store.db.query("""
+                SELECT s.file FROM fts JOIN segments s ON s.id = fts.rowid WHERE fts MATCH ?
+                """, [.text(pattern)]) { files.remove($0.int(0)) }
+        }
+        return files
+    }
+
+    private func searchCore(_ raw: String, queryVector: [Float]?, kinds: Set<FileKind>?, limit: Int,
                             zGate: Double, wordWeight: Double?, prefixLast: Bool, wantCounts: Bool,
                             isCancelled: (() -> Bool)?) throws -> (hits: [SearchHit], counts: [FileKind: Int]) {
         if isCancelled?() == true { return ([], [:]) }
+        let (text, filter) = SearchFilter.parse(raw)
+        let eligible = try filter.isEmpty ? nil : matchingFiles(filter)
+        if eligible?.isEmpty == true { return ([], [:]) }
+        let browse = text.isEmpty && eligible != nil
+        let queryVector = browse ? nil : queryVector
         let wordWeight = wordWeight ?? (isCode ? Self.codeWordWeight : Self.wordWeight)
         if queryVector != nil, !vectorsLoaded { try reload() }
         if isCancelled?() == true { return ([], [:]) }
@@ -313,6 +338,7 @@ public final class Searcher {
                                 let cos = sc[row]
                                 guard cos >= threshold else { continue }
                                 let file = rf[row]
+                                if eligible?.contains(file) == false { continue }
                                 if !wantCounts, kinds != nil, !allowed(file) { continue }
                                 let z = computed.z(cos, modality: mod)
                                 guard z >= zGate else { continue }
@@ -348,6 +374,10 @@ public final class Searcher {
         if !patterns.isEmpty {
             var seenAll = Set<Int64>()
             var seenFiltered = Set<Int64>()
+            // Only database-generated integer IDs enter SQL. Restrict postings before the cap.
+            let constraint = eligible.map {
+                " AND rowid IN (SELECT id FROM segments WHERE file IN (\($0.map(String.init).joined(separator: ","))))"
+            } ?? ""
             // Rank and snippet inside the FTS5 subquery before joining the large `segments` table (which carries
             // 1.5 KiB vector BLOBs): avoids random B-tree lookups on hundreds of thousands of non-top postings.
             try store.db.query("""
@@ -356,7 +386,7 @@ public final class Searcher {
                     SELECT rowid, bm25(fts, 3.0, 1.0) AS r,
                            snippet(fts, 1, '«', '»', '…', 12) AS snip,
                            original AS orig
-                    FROM fts WHERE fts MATCH ? ORDER BY r LIMIT 1000
+                    FROM fts WHERE fts MATCH ?\(constraint) ORDER BY r LIMIT 1000
                 ) t
                 JOIN segments s ON s.id = t.rowid
                 ORDER BY t.r
@@ -413,7 +443,25 @@ public final class Searcher {
             scored[file] = score
         }
 
-        let sortedAll = scored.sorted { $0.value > $1.value || ($0.value == $1.value && $0.key < $1.key) }
+        // Filter-only hits are equally strong. Show newest files first, with stable ties.
+        var firstSegment: [Int64: Int64] = [:]
+        var modified: [Int64: Double] = [:]
+        if browse, let eligible {
+            try store.db.query("""
+                SELECT f.id, f.mtime, (SELECT min(id) FROM segments WHERE file = f.id) FROM files f
+                """) { row in
+                let file = row.int(0)
+                guard eligible.contains(file), row.int(2) > 0 else { return }
+                firstSegment[file] = row.int(2)
+                modified[file] = row.double(1)
+                scored[file] = 1
+            }
+        }
+        let sortedAll = scored.sorted {
+            let lhs = modified[$0.key] ?? $0.value
+            let rhs = modified[$1.key] ?? $1.value
+            return lhs > rhs || (lhs == rhs && $0.key < $1.key)
+        }
         var kindCounts: [FileKind: Int] = [:]
         if wantCounts {
             let topAll = sortedAll.prefix(limit)
@@ -436,9 +484,9 @@ public final class Searcher {
             let semantic = best[file]
             let keyword = wordRank[file]
             let useMeaning = semantic.map { $0.z >= zGate || keyword == nil } ?? false
-            guard var segmentID = useMeaning ? semantic?.segmentID : keyword?.1.segment else { continue }
+            guard var segmentID = useMeaning ? semantic?.segmentID : keyword?.1.segment ?? firstSegment[file] else { continue }
             var focus: Double?
-            if isCode {
+            if isCode && !browse {
                 (segmentID, focus) = try codePlace(file: file, segment: segmentID,
                                                    identifier: rank < 10 ? identifier : nil, query: text, terms: terms,
                                                    wordsHere: keyword?.1.segment == segmentID || identifier != nil)

@@ -372,7 +372,8 @@ func search(_ args: Arguments) throws {
     let store = try IndexStore(directory: args.indexFolder, file: code == nil ? IndexStore.mainFile : IndexStore.codeFile)
     let searcher = try Searcher(store: store)
     let started = Date()
-    let vector = try queryVectors([query], store: store, searcher: searcher,
+    let positive = SearchFilter.parse(query).query
+    let vector = try queryVectors(positive.isEmpty ? [] : [positive], store: store, searcher: searcher,
                                   prompt: code == nil ? Prompts.query : Prompts.codeQuery)?.first
     let encoded = Date()
     let hits = try searcher.search(query, queryVector: vector, kinds: try args.kinds(),
@@ -628,14 +629,15 @@ func evaluate(_ args: Arguments) throws {
     // "code: …" queries search the code index (with its prompt), the others the main one.
     let isCode = eval.queries.map { CodeQuery.text(of: $0.q) != nil }
     let texts = eval.queries.map { CodeQuery.text(of: $0.q) ?? $0.q }
+    let positive = texts.map { SearchFilter.parse($0).query }
     var searchers: [Bool: Searcher] = [:]
     var vectors = [[Float]?](repeating: nil, count: texts.count)
     for code in Set(isCode) {
         let store = try IndexStore(directory: args.indexFolder, file: code ? IndexStore.codeFile : IndexStore.mainFile)
         let searcher = try Searcher(store: store)
         searchers[code] = searcher
-        let indices = texts.indices.filter { isCode[$0] == code }
-        let embedded = try queryVectors(indices.map { texts[$0] }, store: store, searcher: searcher,
+        let indices = texts.indices.filter { isCode[$0] == code && !positive[$0].isEmpty }
+        let embedded = try queryVectors(indices.map { positive[$0] }, store: store, searcher: searcher,
                                         prompt: code ? Prompts.codeQuery : Prompts.query)
         for (index, vector) in zip(indices, embedded ?? []) { vectors[index] = vector }
     }
