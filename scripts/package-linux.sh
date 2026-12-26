@@ -39,17 +39,6 @@ done
 
 tauri=(npx --yes @tauri-apps/cli@2.12.2)
 if cargo tauri --version > /dev/null 2>&1; then tauri=(cargo tauri); fi
-# With the release's signing key (TAURI_SIGNING_PRIVATE_KEY, and its password) the packages that update themselves are
-# signed for in-app updates (a .sig beside each). Installed copies check those signatures with the public key in
-# tauri.conf.json (plugins.updater.pubkey): a release built without it could never update.
-signing=
-if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
-  if grep -q '"pubkey": ""' shell/src-tauri/tauri.conf.json; then
-    echo "the signing key is set, but plugins.updater.pubkey in shell/src-tauri/tauri.conf.json is empty" >&2
-    exit 1
-  fi
-  signing=',"createUpdaterArtifacts":true'
-fi
 # The license of everything the packages carry, beside the app (and the .deb's copyright file, below).
 python3 scripts/notices.py linux shell/src-tauri/THIRD-PARTY-NOTICES.txt
 # GStreamer's plugins for the AppImage, which then loads only its own (tauri.linux.conf.json's bundleMediaFramework
@@ -77,7 +66,7 @@ rm -rf shell/src-tauri/target/release/bundle/deb shell/src-tauri/target/release/
 # The helper folder goes in as the packages' resources here only: Tauri checks resources on every build.
 resources='{"helper/":"helper/","THIRD-PARTY-NOTICES.txt":"THIRD-PARTY-NOTICES.txt"}'
 (cd shell/src-tauri && GSTREAMER_PLUGINS_DIR="$gstreamer" "${tauri[@]}" build --bundles deb,appimage --config \
-  "{\"bundle\":{\"resources\":$resources$signing,\"linux\":{\"appimage\":{\"files\":{$docs}}}}}")
+  "{\"bundle\":{\"resources\":$resources,\"linux\":{\"appimage\":{\"files\":{$docs}}}}}")
 rm -rf "$gstreamer"
 
 # Packed again with xz (Tauri's gzip makes it 51 MB, xz 32). Its name stays "dig-up" (Tauri's spelling of the product's

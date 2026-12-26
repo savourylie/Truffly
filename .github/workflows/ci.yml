@@ -29,7 +29,9 @@ jobs:
       - name: llama.cpp
         run: scripts/build-llama.sh
       - name: Build
-        run: swift build -c release
+        run: |
+          ./build.sh
+          scripts/check-truffly.sh
       - name: Test
         run: |
           swift build --build-tests
@@ -129,6 +131,6 @@ jobs:
           key: cargo-${{ hashFiles('shell/src-tauri/Cargo.lock') }}
       - name: Test
         working-directory: shell/src-tauri
-        run: cargo test
+        run: cargo test --locked
       - name: Shell input tests
         run: node --test shell/tests/*.test.cjs

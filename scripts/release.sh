@@ -16,12 +16,13 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 
 RELEASE=1 ./build.sh
-codesign --verify --strict --deep --verbose=2 "$APP"
+RELEASE=1 scripts/check-truffly.sh
 
 # The app itself is notarized and stapled first, so a copy dragged out of the DMG passes Gatekeeper offline too.
 ditto -c -k --keepParent "$APP" "$OUT/Truffly.zip"
 xcrun notarytool submit "$OUT/Truffly.zip" --keychain-profile "$NOTARY_PROFILE" --wait
 xcrun stapler staple "$APP"
+xcrun stapler validate "$APP"
 rm "$OUT/Truffly.zip"
 
 # The DMG: the app beside a link to /Applications. Signed, notarized and stapled as well.
@@ -35,6 +36,7 @@ rm -rf "$STAGE"
 codesign --force --sign "$SIGN_ID" --timestamp "$DMG"
 xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
 xcrun stapler staple "$DMG"
+xcrun stapler validate "$DMG"
 
 spctl --assess --type execute --verbose=2 "$APP"
 spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
