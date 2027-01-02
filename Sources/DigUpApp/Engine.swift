@@ -438,6 +438,56 @@ nonisolated final class Engine: @unchecked Sendable {
         }
     }
 
+    /// Replaces this app's index with a safe online-backup copy of an existing DigUp index.
+    /// Stops the helper and closes local SQLite connections first, then reopens and resumes indexing.
+    func replaceIndex(from source: DigUpImport.Source) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            indexQueue.async { [self] in
+                let running = helper
+                restartHelper = false
+                if let running {
+                    stopHelper(within: 10)
+                    // Wait off the serial indexQueue so helperExited can run there.
+                    DispatchQueue.global(qos: .userInitiated).async { [self] in
+                        let deadline = Date().addingTimeInterval(12)
+                        while running.isRunning, Date() < deadline {
+                            Thread.sleep(forTimeInterval: 0.1)
+                        }
+                        if running.isRunning { running.terminate() }
+                        swapIndex(from: source, continuation: continuation)
+                    }
+                } else {
+                    swapIndex(from: source, continuation: continuation)
+                }
+            }
+        }
+    }
+
+    private func swapIndex(from source: DigUpImport.Source, continuation: CheckedContinuation<Void, Error>) {
+        searchQueue.async { [self] in
+            searcher = nil
+            searchStore = nil
+            codeSearcher = nil
+            codeStore = nil
+            do {
+                try DigUpImport.copyIndex(from: source, to: indexDirectory)
+                guard openSearcher() else {
+                    throw DigUpImport.ImportError.sqliteError("could not reopen the imported index")
+                }
+                indexQueue.async { [self] in
+                    if !folders.roots.isEmpty { startHelper() }
+                }
+                continuation.resume()
+            } catch {
+                _ = openSearcher()
+                indexQueue.async { [self] in
+                    if !folders.roots.isEmpty { startHelper() }
+                }
+                continuation.resume(throwing: error)
+            }
+        }
+    }
+
     private func openSearcher() -> Bool {
         let started = Date()
         do {

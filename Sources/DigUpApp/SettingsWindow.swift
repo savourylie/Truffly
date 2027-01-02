@@ -122,8 +122,12 @@ final class SettingsState {
     var tab = SettingsTab.general
     private(set) var summaries: [Engine.RootSummary]?
     private(set) var codeSummaries: [Engine.RootSummary] = []
-    private(set) var indexSize: Int64 = 0
-    private(set) var codeIndexSize: Int64 = 0
+    var indexSize: Int64 = 0
+    var codeIndexSize: Int64 = 0
+    var digUpImportSource: DigUpImport.Source?
+    var confirmDigUpImport = false
+    var importingDigUp = false
+    var digUpImportMessage = ""
     var launchAtLogin = false
     var loginProblem: String?
     var keepPreviews = false
@@ -248,11 +252,49 @@ final class SettingsState {
 
     var model: AppModel { app.model }
 
+    func importDigUpIndex() {
+        guard let source = digUpImportSource, source.isCompatible, !importingDigUp else { return }
+        importingDigUp = true
+        digUpImportMessage = "Copying DigUp index…"
+        Task {
+            do {
+                try await app.engine.replaceIndex(from: source)
+                // Also carry over DigUp's watched folders so Truffly keeps the imported index in sync.
+                if !source.roots.isEmpty {
+                    let mergedRoots = Array(Set(app.model.settings.roots + source.roots)).sorted { $0.path < $1.path }
+                    let mergedExcluded = Array(Set(app.model.settings.excludedFolders + source.excludedFolders)).sorted { $0.path < $1.path }
+                    await MainActor.run {
+                        app.model.settings.roots = mergedRoots
+                        app.model.settings.excludedFolders = mergedExcluded
+                        AppSettings.save(roots: mergedRoots)
+                        AppSettings.save(excludedFolders: mergedExcluded)
+                        app.engine.setFolders(
+                            roots: mergedRoots,
+                            excluded: mergedExcluded,
+                            excludedTypes: app.model.settings.excludedTypes
+                        )
+                    }
+                }
+                await refresh()
+                await MainActor.run {
+                    importingDigUp = false
+                    digUpImportMessage = "Imported DigUp index. DigUp's original data was left unchanged."
+                }
+            } catch {
+                await MainActor.run {
+                    importingDigUp = false
+                    digUpImportMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
     func refresh() async {
         lastRefresh = Date()
         launchAtLogin = app.launchesAtLogin
         indexSize = app.engine.indexSize
         codeIndexSize = app.engine.codeIndexSize
+        digUpImportSource = DigUpImport.detect(targetDirectory: app.model.settings.indexDirectory)
         codeSummaries = await app.engine.rootSummaries(code: true)
         summaries = await app.engine.rootSummaries()
     }
@@ -318,7 +360,7 @@ private struct GeneralSettings: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Search shortcut")
                         Text("Opens the search panel from any app.")
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -331,7 +373,7 @@ private struct GeneralSettings: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Open Truffly when you log in")
                         Text(state.loginProblem ?? "So the shortcut always works.")
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .foregroundStyle(state.loginProblem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
                     }
                 }
@@ -348,11 +390,11 @@ private struct GeneralSettings: View {
                     }
                     .pickerStyle(.segmented)
                     Text(Self.modeDescription(state.model.settings.performanceMode))
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(Self.modeLimits(state.model.settings.performanceMode))
-                        .font(.system(size: 10.5).monospacedDigit())
+                        .font(.system(size: 12).monospacedDigit())
                         .foregroundStyle(.tertiary)
                 }
             } header: {
@@ -430,7 +472,7 @@ private struct FolderSettings: View {
                              + "downloads each one to read it, then removes the local copy again (up to 2 GB a file). "
                              + "Files you've downloaded yourself stay. They're searched like the rest; opening one "
                              + "downloads it.")
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -468,7 +510,7 @@ private struct FolderSettings: View {
             } footer: {
                 Text("Turning it off takes those files out of the index again. They leave the index either way "
                      + "when they're removed from the cloud folder.")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -517,7 +559,7 @@ private struct FolderSettings: View {
                 Text("Truffly only reads pictures, PDFs, documents (txt, md, typ, rtf, docx, odt, html), audio and video here; "
                      + "code is read only in the code folders (the Code tab). Keys, certificates and password files are "
                      + "never read, nor are hidden folders like ~/.ssh.")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -527,7 +569,7 @@ private struct FolderSettings: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(AppSettings.batteryTitle)
                         Text(AppSettings.batteryDetail)
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -538,7 +580,7 @@ private struct FolderSettings: View {
                         Text("Index only at set hours")
                         Text("Files are read only between these times, and what changed meanwhile is picked up when "
                              + "they begin. Search works all day.")
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -622,7 +664,7 @@ private struct IndexProgress: View {
                     ProgressView(value: progress).controlSize(.small)
                 }
                 Text(detail)
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -662,7 +704,7 @@ private struct FolderStatusRow: View {
                     Text((summary.path as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold))
                     if summary.missing || summary.unreadable {
                         Text(summary.missing ? "Not connected" : "No access")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 12, weight: .semibold))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
                             .background(Capsule().fill(Color.orange.opacity(0.2)))
@@ -670,11 +712,11 @@ private struct FolderStatusRow: View {
                     if summary.unreadable {
                         Button("Allow in Settings…", action: openFolderPrivacySettings)
                             .buttonStyle(.link)
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                     }
                 }
                 Text(tildePath(summary.path))
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -687,7 +729,7 @@ private struct FolderStatusRow: View {
                         Text("\(summary.cloudOnly.formatted()) "
                              + "\(summary.cloudOnly == 1 ? "file is" : "files are") only in the cloud")
                     }
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .help(fetchCloud
                           ? "Each is downloaded to be read, then removed from this Mac again."
@@ -701,14 +743,14 @@ private struct FolderStatusRow: View {
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                 if !states.isEmpty {
                     if reasons.isEmpty {
-                        Text(states).font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(states).font(.system(size: 12)).foregroundStyle(.secondary)
                     } else {
                         Button { showingReasons.toggle() } label: {
                             HStack(spacing: 3) {
                                 Text(states)
                                 Image(systemName: "info.circle")
                             }
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
@@ -799,7 +841,7 @@ private struct StorageSettings: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text("If your network blocks Hugging Face, download the two files on another network and "
                              + "click Use Files… to choose them. Truffly checks them before it uses them.")
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer()
@@ -820,6 +862,43 @@ private struct StorageSettings: View {
                 LabeledContent("Location") {
                     PathButton(url: state.model.settings.indexDirectory)
                 }
+                if let source = state.digUpImportSource {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Existing DigUp index found (\(bytes(source.sizeBytes)))")
+                                Text(source.isCompatible
+                                     ? "Copy it into Truffly to skip re-indexing. DigUp's original index is never modified."
+                                     : "This DigUp index uses a newer schema (\(source.schemaVersion)) and cannot be imported.")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer()
+                            Button(state.importingDigUp ? "Importing…" : "Import Copy…") {
+                                state.confirmDigUpImport = true
+                            }
+                            .disabled(!source.isCompatible || state.importingDigUp)
+                        }
+                        if !state.digUpImportMessage.isEmpty {
+                            Text(state.digUpImportMessage)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .alert(
+                        "Import DigUp Index?",
+                        isPresented: Binding(
+                            get: { state.confirmDigUpImport },
+                            set: { state.confirmDigUpImport = $0 }
+                        )
+                    ) {
+                        Button("Import Copy", role: .destructive) { state.importDigUpIndex() }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("Truffly will copy \(bytes(source.sizeBytes)) from DigUp into its own index folder and replace Truffly's current index. DigUp's files stay untouched.")
+                    }
+                }
             }
             Section("Privacy") {
                 Text("Truffly reads the folders you choose and keeps what it learns in its index, on this Mac. "
@@ -830,7 +909,7 @@ private struct StorageSettings: View {
             Section {
                 Text("Truffly \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · "
                      + "Independent fork of DigUp (MIT). EmbeddingGemma 2 by Google · llama.cpp.")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
         }
@@ -853,7 +932,7 @@ private struct CodeSettings: View {
                     Text("Find code by what it does, or by a name in it: type code: in the search panel, as in "
                          + "“code: retry with backoff”. Code has an index of its own, and it never shows up in "
                          + "other searches.")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -867,7 +946,7 @@ private struct CodeSettings: View {
                         }
                         Spacer()
                         Text(bytes(state.codeIndexSize))
-                            .font(.system(size: 11).monospacedDigit())
+                            .font(.system(size: 12).monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -939,14 +1018,14 @@ private struct CodeSettings: View {
                 }
             } footer: {
                 Text("A result opens there at the line that matched. Space shows the whole file in Quick Look.")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
             Section {
                 Text("The code index keeps your code's text on this Mac, as the main index keeps your documents'. "
                      + "It skips what git ignores, vendored and generated code, data files, and anything that looks "
                      + "like a key or a password.")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if state.model.hasCode {

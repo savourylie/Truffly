@@ -463,7 +463,7 @@ private struct FoldersStep: View {
                      + "Truffly only reads files: it never changes, moves or uploads them.")
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .font(.system(size: 11))
+            .font(.system(size: 12))
             .foregroundStyle(.secondary)
             .padding(.bottom, 14)
         }
@@ -510,7 +510,7 @@ private struct SkipChoices: View {
                 }
                 .font(.system(size: 12))
                 Text("Code, keys, certificates, hidden folders, app bundles and caches are always skipped.")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -596,7 +596,7 @@ private struct ShortcutStep: View {
             .animation(.default, value: state.hotkeyWorked)
             VStack(alignment: .leading, spacing: 9) {
                 Text("IN THE SEARCH PANEL")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .tracking(0.6)
                     .foregroundStyle(.secondary)
                 KeyTip(caps: ["↩"], text: "Open the file")
@@ -671,7 +671,7 @@ struct SwitchRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 13, weight: .medium))
                 Text(detail)
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

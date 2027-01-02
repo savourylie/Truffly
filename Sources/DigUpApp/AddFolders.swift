@@ -166,7 +166,7 @@ struct CodeFolderNote: View {
         } icon: {
             Image(systemName: "info.circle")
         }
-        .font(.system(size: 11))
+        .font(.system(size: 12))
         .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 4)

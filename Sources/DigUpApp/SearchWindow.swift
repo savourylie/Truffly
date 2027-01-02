@@ -467,7 +467,7 @@ struct SearchWindowView: View {
                 Text(model.resultsCaveat ?? resultCount).lineLimit(1)
             }
         }
-        .font(.system(size: 11))
+        .font(.system(size: 12))
         .foregroundStyle(.secondary)
         .padding(.horizontal, 14)
         .frame(height: 28)
@@ -618,7 +618,7 @@ private struct GridCell: View {
             .overlay(alignment: .topLeading) {
                 if row.kind != .image && row.kind != .screenshot {
                     Image(systemName: row.kind.symbol)
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(5)
                         .background(Circle().fill(.black.opacity(0.5)))
@@ -639,7 +639,7 @@ private struct GridCell: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(row.folder)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.head)
@@ -702,14 +702,14 @@ private struct CodeResultRow: View {
                     Text(row.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                     if let place = row.place { PlaceBadge(text: place) }
                     Text(row.folder)
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.head)
                 }
                 if let excerpt = row.excerpt {
                     Text(highlighted(excerpt, size: 11))
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
@@ -794,7 +794,7 @@ struct WeakerToggle: View {
         Button(action: toggle) {
             HStack(spacing: 6) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .rotationEffect(.degrees(expanded ? 90 : 0))
                 Text(expanded ? "Weaker matches" : "\(count) weaker \(count == 1 ? "match" : "matches")")
                     .font(.system(size: 12, weight: .medium))
@@ -861,7 +861,7 @@ private struct SearchHome: View {
                 .frame(maxWidth: 440)
                 .padding(.top, 6)
             Text("TRY")
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 12, weight: .semibold))
                 .tracking(0.8)
                 .foregroundStyle(.tertiary)
                 .padding(.top, 26)
@@ -888,7 +888,7 @@ private struct SearchHome: View {
                     }
                 }
             }
-            .font(.system(size: 11))
+            .font(.system(size: 12))
             .foregroundStyle(.tertiary)
             .padding(.top, 30)
         }
@@ -943,7 +943,7 @@ private struct ExampleChip: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: kind.symbol)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Brand.berry)
                 Text(text)
             }

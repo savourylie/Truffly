@@ -2,7 +2,7 @@
 
 ## Where can I download the beta?
 
-v0.1.0-beta.1 has not shipped. You can [build the private alpha](../README.md) on macOS 14 or later. The planned beta will use manual installation. Automatic updates are disabled.
+Download `v0.1.0-beta.1` from [GitHub Releases](https://github.com/savourylie/Truffly/releases) as a signed and notarized manual DMG for macOS 14 or later (Apple Silicon). Automatic updates are disabled in this beta.
 
 ## Does Truffly need the internet?
 
@@ -14,7 +14,7 @@ During setup, Truffly checks common folders to estimate indexing time. You choos
 
 ## Can I keep DigUp installed?
 
-Yes. Truffly uses separate preferences and builds its own index. Indexing the same folders twice uses additional disk space. Leave DigUp’s data in place.
+Yes. Truffly uses separate preferences and maintains its own index. Indexing the same folders twice uses additional disk space. To reuse an existing DigUp index without modifying DigUp's files, open **Settings → Storage → Index → Import Copy…**.
 
 ## How do I remove Truffly?
 
