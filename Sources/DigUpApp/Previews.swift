@@ -168,11 +168,11 @@ struct PreviewPane: View {
                     Text(row.folder).lineLimit(1).truncationMode(.head)
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 11))
+                .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .help("Show in Finder")
                 Text(row.details)
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -358,7 +358,7 @@ struct AudioMoment: View {
                     }
                     Text(playback.isCurrent(row) ? "\(ResultRow.clock(playback.time)) – playing from "
                          + ResultRow.clock(loc) : span(from: loc))
-                        .font(.system(size: 11).monospacedDigit())
+                        .font(.system(size: 12).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
             }
@@ -517,7 +517,7 @@ struct CodeLines: View {
                         .id(offset)
                     }
                 }
-                .font(.system(size: 11, design: .monospaced))
+                .font(.system(size: 12, design: .monospaced))
                 .padding(.vertical, 10)
                 .padding(.horizontal, 8)
             }

@@ -44,7 +44,7 @@ struct SearchPanelView: View {
             }
             if let activity = controller.model.activityBadge {
                 Text(activity)
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
@@ -112,7 +112,7 @@ struct SearchPanelView: View {
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
         }
-        .font(.system(size: 11))
+        .font(.system(size: 12))
         .padding(.horizontal, 16)
         .frame(height: 30)
     }
@@ -175,7 +175,7 @@ private struct ResultList: View {
                                 controller.openInWindow(group.kind)
                             } label: {
                                 Text("Show all \(group.total) \(group.kind.title.lowercased())…")
-                                    .font(.system(size: 11.5, weight: .medium))
+                                    .font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(Color.accentColor)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 3)
@@ -220,7 +220,7 @@ struct GroupHeader: View {
 
     var body: some View {
         Text(title.uppercased())
-            .font(.system(size: 10, weight: .semibold))
+            .font(.system(size: 12, weight: .semibold))
             .tracking(0.6)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 10)
@@ -250,12 +250,12 @@ private struct PanelRow: View {
                 }
                 if let excerpt = row.excerpt, (row.matchedWords || !row.url.canPreviewLocally), row.kind != .code {
                     Text(highlighted(excerpt, size: 11))
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 } else {
                     Text(row.folder)
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.head)
@@ -283,10 +283,10 @@ private struct WeakerRow: View {
     var body: some View {
         HStack(spacing: 7) {
             Image(systemName: "chevron.right")
-                .font(.system(size: 9.5, weight: .bold))
+                .font(.system(size: 11, weight: .bold))
                 .rotationEffect(.degrees(expanded ? 90 : 0))
             Text(expanded ? "Weaker matches" : "\(count) weaker \(count == 1 ? "match" : "matches")")
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
             Spacer()
         }
         .foregroundStyle(.secondary)

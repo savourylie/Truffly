@@ -256,7 +256,7 @@ struct FolderList: View {
             .buttonStyle(.plain)
             if let note = choices.note {
                 Label(note, systemImage: "info.circle")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 4)
@@ -294,7 +294,7 @@ private struct FolderRow: View {
                     if !showAll, subfolders.count > Self.shortList {
                         Button("Show \(subfolders.count - Self.shortList) more") { showAll = true }
                             .buttonStyle(.link)
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.leading, 56)
                             .padding(.vertical, 5)
@@ -320,7 +320,7 @@ private struct FolderRow: View {
                 withAnimation(.easeOut(duration: 0.15)) { choices.toggleExpanded(row) }
             } label: {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .rotationEffect(.degrees(open ? 90 : 0))
                     .frame(width: 14, height: 30)
@@ -340,16 +340,16 @@ private struct FolderRow: View {
                 Text(row.lastPathComponent).font(.system(size: 13, weight: .semibold))
                 if let estimate, estimate.failed {
                     Text("Couldn't look inside it; it can still be searched.")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 } else if let estimate, !estimate.readable {
                     HStack(spacing: 6) {
                         Text("macOS isn't letting Truffly read it.")
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .foregroundStyle(.orange)
                         Button("Allow in Settings…", action: openFolderPrivacySettings)
                             .buttonStyle(.link)
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                     }
                 } else if let part, !part.files.isEmpty {
                     KindCounts(counts: part.files)
@@ -357,7 +357,7 @@ private struct FolderRow: View {
                     Text(estimate == nil ? tildePath(row.path)
                          : estimate!.files.isEmpty ? (choices.code ? "No code here" : "Nothing to search here yet")
                          : "Nothing to search in the subfolders checked")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -371,11 +371,11 @@ private struct FolderRow: View {
                         .foregroundStyle(mark == .off ? .tertiary : .primary)
                     if choices.code, let bytes = part?.bytes, bytes > 0 {
                         Text(roughBytes(bytes))
-                            .font(.system(size: 10).monospacedDigit())
+                            .font(.system(size: 12).monospacedDigit())
                             .foregroundStyle(.tertiary)
                     } else if let later = part?.later, later >= 30 {
                         Text("+ \(roughDuration(later)) later")
-                            .font(.system(size: 10).monospacedDigit())
+                            .font(.system(size: 12).monospacedDigit())
                             .foregroundStyle(.tertiary)
                     }
                 }
@@ -417,7 +417,7 @@ private struct SubfolderRow: View {
             Text(approximately(subfolder.seconds)
                  + (choices.code ? " · \(roughBytes(subfolder.bytes))"
                     : subfolder.laterSeconds >= 30 ? " + \(roughDuration(subfolder.laterSeconds)) later" : ""))
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .font(.system(size: 12, weight: .medium).monospacedDigit())
                 .foregroundStyle(on ? .secondary : .tertiary)
                 .help(choices.code ? FolderRow.codeHelp : FolderRow.laterHelp)
         }

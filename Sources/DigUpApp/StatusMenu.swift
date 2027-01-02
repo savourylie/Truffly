@@ -159,7 +159,7 @@ struct MenuStatusView: View {
                 .lineLimit(1)
             if let detail {
                 Text(detail)
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }

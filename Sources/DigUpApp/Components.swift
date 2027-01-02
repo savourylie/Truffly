@@ -48,7 +48,7 @@ struct PlaceBadge: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+            .font(.system(size: 12, weight: .semibold).monospacedDigit())
             .foregroundStyle(onImage ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
@@ -102,7 +102,7 @@ struct KindCounts: View {
                     .fixedSize()
             }
         }
-        .font(.system(size: 11).monospacedDigit())
+        .font(.system(size: 12).monospacedDigit())
         .foregroundStyle(.secondary)
         .help(description)
         .accessibilityElement(children: .ignore)
@@ -213,7 +213,7 @@ struct ShortcutRecorder: View {
             .background(KeyCatcher(active: recording, onKey: handle, onResign: { setRecording(false) }))
             .accessibilityLabel(recording ? "Recording a new shortcut" : "Shortcut \(combo?.display ?? "none"), click to change")
             Text(problem ?? (recording ? "Esc cancels" : "Click to change"))
-                .font(.system(size: 11))
+                .font(.system(size: 12))
                 .foregroundStyle(problem == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.red))
                 .multilineTextAlignment(.center)
         }
