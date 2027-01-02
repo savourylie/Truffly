@@ -1,16 +1,16 @@
 {
   "fill": {
-    "solid": "srgb:0.25490,0.14510,0.16863,1.00000"
+    "solid": "srgb:0.49804,0.68235,0.54510,1.00000"
   },
   "groups": [
     {
       "layers": [
         {
-          "image-name": "glint.svg",
-          "name": "glint"
+          "image-name": "truffle.svg",
+          "name": "truffle"
         }
       ],
-      "name": "glint"
+      "name": "truffle"
     },
     {
       "layers": [

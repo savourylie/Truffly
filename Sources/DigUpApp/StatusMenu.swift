@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// The piglet fills clockwise as indexing progresses.
+/// The piglet and its truffle, filling clockwise as indexing progresses. A template image: macOS colors it for the bar.
 enum StatusIcon {
-    private static let logo = picture("tray"), dimmed = picture("tray-dim"), pausedLogo = picture("tray-paused")
+    private static let logo = picture("menubar"), pausedLogo = picture("menubar-paused")
 
     private static func picture(_ name: String) -> NSImage? {
         Bundle.main.url(forResource: name, withExtension: "png").flatMap(NSImage.init(contentsOf:))
@@ -15,7 +15,7 @@ enum StatusIcon {
             if paused {
                 pausedLogo?.draw(in: rect)
             } else if let progress {
-                dimmed?.draw(in: rect)
+                logo?.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.35)
                 NSGraphicsContext.saveGraphicsState()
                 let center = NSPoint(x: rect.midX, y: rect.midY)
                 let reached = NSBezierPath()
@@ -24,7 +24,7 @@ enum StatusIcon {
                                   endAngle: 90 - 360 * min(1, max(0, progress)), clockwise: true)
                 reached.close()
                 reached.addClip()
-                logo?.draw(in: rect)
+                logo?.draw(in: rect, from: .zero, operation: .copy, fraction: 1)
                 NSGraphicsContext.restoreGraphicsState()
             } else {
                 logo?.draw(in: rect)
@@ -34,11 +34,12 @@ enum StatusIcon {
                 NSGraphicsContext.current?.compositingOperation = .clear
                 NSBezierPath(ovalIn: NSRect(x: 11.5, y: 11.5, width: 7, height: 7)).fill()
                 NSGraphicsContext.current?.compositingOperation = .sourceOver
-                NSColor.systemRed.setFill()
+                NSColor.black.setFill()
                 NSBezierPath(ovalIn: NSRect(x: 12.75, y: 12.75, width: 4.5, height: 4.5)).fill()
             }
             return true
         }
+        image.isTemplate = true
         image.accessibilityDescription = "Truffly"
         return image
     }
